@@ -265,3 +265,94 @@ test('epic-depends refuses a cycle and a phase outside the epic', () => {
   assert.match(run(['epic-depends', '--epic', 'e', '--feature', 'p1', '--on', 'p2'], dir).error, /DEPENDS_CYCLE/);
   assert.match(run(['epic-depends', '--epic', 'e', '--feature', 'p1', '--on', 'zz'], dir).error, /NOT_IN_EPIC/);
 });
+
+// ---- 1.1.1: drift-shipped attribution and history ------------------------------------
+
+test('drift-shipped: a file linked under a sibling FR is still attributed to every FR of its task (FR-035 case)', () => {
+  const dir = repo();
+  write(dir, 'src/PassApplier.java', 'class PassApplier {\n  void apply() { outbox.save("UPDATED"); }\n}\n');
+  write(dir, '.spec-flow/specs/p1/SD.md', sdWith([]));
+  write(dir, '.taskmaster/tasks/tasks.json', JSON.stringify({ p1: { tasks: [
+    { id: 7, title: 'Pass applier', details: 'Implements FR-001 and FR-035 (outbox UPDATED on pass).', status: 'done' },
+  ] } }));
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'p1');
+  const ship = git(dir, 'rev-parse', 'HEAD');
+  // trace-link recorded only the first FR.
+  run(['trace-link', '--task', '7', '--feature', 'p1', '--fr', 'FR-001', '--files', 'src/PassApplier.java'], dir);
+  fs.writeFileSync(path.join(dir, '.spec-flow/specs/p1/ship.json'), JSON.stringify({ feature: 'p1', shippedAt: 'x', ref: ship }));
+  write(dir, 'src/PassApplier.java', 'class PassApplier {\n  void apply() { }\n}\n');
+  git(dir, 'commit', '-q', '-am', 'remove UPDATED outbox');
+
+  const r = run(['drift-shipped', '--feature', 'p1', '--fr', 'FR-035'], dir);
+  const rv = r.data.review.find((x) => x.fr === 'FR-035');
+  assert.ok(rv, JSON.stringify(r.data.review));
+  assert.match(rv.files[0], /remove UPDATED outbox/);
+  assert.equal(r.data.explain.files[0].via, 'task 7 (task-text)');
+});
+
+test('drift-shipped: a commit hidden by a merge that kept the other side is still listed (--full-history)', () => {
+  const dir = repo();
+  write(dir, 'src/A.java', 'a\nb\nc\n');
+  write(dir, '.spec-flow/specs/p1/SD.md', sdWith([]));
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'base');
+  const ship = git(dir, 'rev-parse', 'HEAD');
+  run(['trace-link', '--task', '1', '--feature', 'p1', '--fr', 'FR-001', '--files', 'src/A.java'], dir);
+  fs.writeFileSync(path.join(dir, '.spec-flow/specs/p1/ship.json'), JSON.stringify({ feature: 'p1', shippedAt: 'x', ref: ship }));
+  git(dir, 'checkout', '-q', '-b', 'epic');
+  write(dir, 'src/A.java', 'a\nb\nc\nepic\n');
+  git(dir, 'commit', '-q', '-am', 'epic squash');
+  git(dir, 'checkout', '-q', 'main');
+  write(dir, 'src/A.java', 'a\nc\n');
+  git(dir, 'commit', '-q', '-am', 'drop b on main');
+  // Merge keeping the epic side for this file: TREESAME to the second parent.
+  try { git(dir, 'merge', '-q', '--no-ff', '--no-commit', 'epic'); } catch { /* a conflict is fine */ }
+  write(dir, 'src/A.java', 'a\nb\nc\nepic\n');
+  git(dir, 'add', 'src/A.java');
+  git(dir, 'commit', '-q', '-m', 'merge epic');
+  const hidden = git(dir, 'log', '--format=%s', `${ship}..HEAD`, '--', 'src/A.java');
+  assert.doesNotMatch(hidden, /drop b on main/, 'precondition: default simplification hides it');
+
+  const r = run(['drift-shipped', '--feature', 'p1'], dir);
+  const rv = r.data.review.find((x) => x.fr === 'FR-001');
+  assert.match(rv.files[0], /drop b on main/);
+  assert.match(rv.files[0], /epic squash/);
+});
+
+test('rollout-order: an ops step (backfill, flag flip) is kept as a step but never becomes a repo', () => {
+  const dir = multiRepo();
+  const sd = sdWith([]) + [
+    '', '## 14. Rollout', '',
+    '| ID | Repo | Change | Flag | Affects |', '| --- | --- | --- | --- | --- |',
+    '| RO-01 | payment-sdk | publish | — | FR-001 |',
+    '| RO-02 | wallet-ms | consume, flag off | x | FR-002 |',
+    '| RO-03 | ops | backfill + flip flag | x | FR-002 |',
+    '| RO-04 | ledger-mss | typo repo | — | FR-002 |', '',
+  ].join('\n');
+  write(dir, '.spec-flow/specs/p5/SD.md', sd);
+  const r = run(['rollout-order', '--feature', 'p5'], dir);
+  assert.deepEqual(r.data.repos, ['payment-sdk', 'wallet-ms']);
+  assert.deepEqual(r.data.mergeOrder, ['payment-sdk', 'wallet-ms']);
+  assert.deepEqual(r.data.opsSteps, ['RO-03', 'RO-04']);
+  assert.equal(r.data.steps.find((s) => s.id === 'RO-03').kind, 'ops');
+  assert.ok(r.data.warnings.some((w) => w.startsWith('ROLLOUT_UNKNOWN_REPO: RO-04')));
+  assert.ok(!r.data.warnings.some((w) => w.includes('RO-03')));
+});
+
+test('sd-lint: a caller row left unguarded on purpose (cites a risk, or a risk names it) is not CALLER_NO_FR', () => {
+  const { lintSd } = require('../lib/sd-context.cjs');
+  const base = sdWith([]) + [
+    '', '## 11. Caller Matrix', '',
+    '| ID | Entry point | Guard | Affects | Notes |', '| --- | --- | --- | --- | --- |',
+    '| CM-21 | `admin batch` | none | | accepted, see RK-04 |',
+    '| CM-22 | `legacy job` | none | | |',
+    '| CM-23 | `cron` | none | | |', '',
+    '### 12.6 Known Risks', '',
+    '| ID | Risk | Mitigation | Affects |', '| --- | --- | --- | --- |',
+    '| RK-04 | admin batch bypasses the guard | ops-only, audited | FR-001 |',
+    '| RK-05 | CM-22 stays unguarded until it is retired | retire in Q1 | FR-002 |', '',
+  ].join('\n');
+  const w = lintSd(base).warnings.join('\n');
+  assert.doesNotMatch(w, /CALLER_NO_FR: CM-21/);
+  assert.doesNotMatch(w, /CALLER_NO_FR: CM-22/);
+  assert.match(w, /CALLER_NO_FR: CM-23/);
+});
