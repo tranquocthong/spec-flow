@@ -657,7 +657,7 @@ sequenceDiagram
 
 ## 11. Caller Matrix
 
-{/* Tuỳ chọn. Viết khi một rule / chốt chặn phải áp dụng ở MỌI đường vào: liệt kê đủ API public, internal, consumer, scheduler, admin tool. Mỗi dòng phải có FR (và TC) chứng minh đường vào đó qua chốt; dòng không có FR là lỗ hổng. Không có → xoá section này. */}
+{/* Tuỳ chọn. Viết khi một rule / chốt chặn phải áp dụng ở MỌI đường vào: liệt kê đủ API public, internal, consumer, scheduler, admin tool. Mỗi dòng phải có FR (và TC) chứng minh đường vào đó qua chốt; dòng không có FR là lỗ hổng. Đường vào CỐ Ý không chặn: ghi lý do thành một rủi ro §12.6 (hoặc quyết định §6.3) và nhắc id đó trong dòng (`accepted, see RK-04`), sd-lint sẽ không báo nữa. Không có → xoá section này. */}
 
 | ID    | Entry point                      | Kind       | Guard                         | Affects | Notes                         |
 |-------|----------------------------------|------------|-------------------------------|---------|-------------------------------|
@@ -801,13 +801,14 @@ Anything else stays at `unit` or `slice`.
 
 ## 14. Rollout
 
-{/* Tuỳ chọn. Viết khi deploy có thứ tự giữa các repo, có feature flag, backfill / phát lại, hoặc bước kiểm sau deploy. `rollout-order` đọc bảng này theo thứ tự ID để in thứ tự merge / deploy theo repo khi đóng phase. Không có → xoá section này. */}
+{/* Tuỳ chọn. Viết khi deploy có thứ tự giữa các repo, có feature flag, backfill / phát lại, hoặc bước kiểm sau deploy. `rollout-order` đọc bảng này theo thứ tự ID để in thứ tự merge / deploy theo repo khi đóng phase. Bước vận hành không thuộc repo nào (backfill chạy tay, bật flag, kiểm sau deploy) ghi Repo = `ops`: vẫn là một bước, nhưng không tính vào thứ tự merge. Không có → xoá section này. */}
 
 | ID    | Repo       | Change                                   | Flag                     | Verify after deploy           | Rollback               | Affects |
 |-------|------------|------------------------------------------|--------------------------|-------------------------------|------------------------|---------|
 | RO-01 | shared-sdk | Publish artifact có field mới            | —                        | artifact có trên registry     | giữ bản cũ             | FR-001  |
 | RO-02 | service-b  | Consumer đọc field mới                   | `feature.x.enabled=false`| consumer lag bình thường      | tắt flag               | FR-006  |
 | RO-03 | service-a  | Producer phát field mới                  | —                        | event mẫu có field            | revert                 | FR-003  |
+| RO-04 | ops        | Backfill + bật flag                      | `feature.x.enabled=true` | số bản ghi backfill khớp      | tắt flag               | FR-006  |
 
 ---
 

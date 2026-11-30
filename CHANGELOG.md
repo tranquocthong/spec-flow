@@ -2,6 +2,16 @@
 
 All notable changes to spec-flow. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions are git tags on `main`.
 
+## [1.1.1] — 2026-11-30
+
+Run against the real SDs of the epic (58 code facts, 11 of them negative, all checked) after 1.1.0. Three things did not hold up.
+
+### Fixed
+
+- **`drift-shipped` still missed the FR it was built for.** Two causes, both reproduced in tests. (1) A file counted only for the FR written on its own trace-link line: a task that implements FR-001 and FR-035, linked with `--fr FR-001`, never put its files under FR-035. A file now counts for every FR of the task that touched it (sibling links and the task's text in tasks.json). (2) The commit list used git's default history simplification, which hides every commit on one side of a merge whose result matches the other side for that file — a removal on main followed by an epic merge disappeared, and only the epic's own commit was listed. It now uses `--full-history --no-merges`. New `--fr <id>` explains one FR: its tasks, its files, how each was attributed, and the commit range.
+- **An operational rollout step was counted as a repo.** A §14 row whose Repo is `ops` (or `manual`, `—`, ...) or, with `config.repos` set, not a configured repo, stays a step but is left out of `repos` / `mergeOrder` (`opsSteps` lists them; an unknown name also warns `ROLLOUT_UNKNOWN_REPO`).
+- **An entry point left unguarded on purpose still warned `CALLER_NO_FR`.** A §11 row that cites a §12.6 risk or §6.3 decision (`accepted, see RK-04`), or that a risk / decision names, is a recorded choice and no longer warns.
+
 ## [1.1.0] — 2026-11-30
 
 Field feedback on 1.0.0 from the same five-repo epic, and the two proposals 1.0.0 had only half done (#7 repo order, #8 contracts between phases).
