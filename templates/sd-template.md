@@ -25,13 +25,20 @@
 
 ---
 
-> **Numbering has deliberate gaps.** Sections 4, 8, 11 and 14 were removed after
-> measuring 34 shipped SDs (Stakeholders 1/34; Message Queue, Security
-> Considerations and Risks & Mitigations 0/34 each). The survivors KEEP their
-> original numbers: §X.Y is a stable identifier referenced 337 times inside
-> spec-flow and 1,496 times across already-shipped SDs, and the number-based
-> cross-checks in `lib/trace.cjs` (§5.1, §5.2, §10.4, §12.2, §13.2) key on them.
-> Renumbering would buy tidiness and cost 1,833 references. Do not renumber.
+> **Numbering is stable.** §X.Y is an identifier referenced across spec-flow and
+> already-shipped SDs, and the number-based cross-checks in `lib/trace.cjs` (§5.1,
+> §5.2, §10.4, §12.2, §13.2) key on it. Do not renumber. §4 (Stakeholders) stays
+> removed. §8, §11 and §14 were empty in single-service SDs and are back in 1.0.0
+> as **optional** sections for cross-service work: §8 Event Contracts, §11 Caller
+> Matrix, §14 Rollout. Write them only when the feature has events, more than one
+> entry point into a guarded rule, or a deploy order across repos.
+
+> **Anchored items (1.0.0).** The executor of a task receives only the part of the
+> SD bound to that task's FRs (`sd-slice`). Decisions (`D1`), code facts (`CF-01`),
+> event contracts (`EV-01`), caller-matrix rows (`CM-01`), known risks (`RK-01`),
+> rollout steps (`RO-01`), open questions (`Q-01`) and related artifacts (`AR-01`)
+> reach it only through their **Affects** list: name the FRs they constrain, or
+> `all`. An item that affects no FR is shown to nobody; `sd-lint` warns about it.
 
 > **Detail levels: `lean` (default) and `full`.** A lean SD keeps every section the
 > engine, the executor and the pre-ship reviewer read (§1 summary, §3.2, §5, §6.2,
@@ -66,6 +73,15 @@
 **Epic / Ticket:** [JIRA-XXXX](https://jira.example.com/browse/XXXX)
 
 > **Tóm tắt:** [Mô tả ngắn gọn tính năng hoặc thay đổi cần thiết kế]
+
+### 1.1 Related Artifacts
+
+{/* Tài liệu ngoài SD mà người implement PHẢI đọc: plan đã duyệt, convention (đặt tên flag, mã lỗi), SD của phase trước cung cấp hợp đồng, ADR. Executor của task có FR trong cột Affects sẽ được yêu cầu mở file đó trước khi code. Đường dẫn tính từ root project hub. Không có → xoá sub-section này. */}
+
+| ID    | Path                                         | Affects          | Why                                        |
+|-------|----------------------------------------------|------------------|--------------------------------------------|
+| AR-01 | `docs/conventions/feature-flag-naming.md`    | FR-004, FR-005   | Quy ước đặt tên flag cho các bước rollout  |
+| AR-02 | `.spec-flow/specs/<phase-trước>/SD.md`       | FR-001           | Hợp đồng event do phase trước cung cấp     |
 
 ---
 
@@ -189,13 +205,30 @@ graph TB
 
 ### 6.3 Các Thay Đổi So Với Hiện Tại
 
-{/* Lean SD: §6.3 holds the architecture decisions instead, one line each: `- **D1: <title>** — <choice>, because <reason>.` */}
+{/* Lean SD: §6.3 holds the architecture decisions instead, one line each: `- **D1: <title>** — <choice>, because <reason>. Affects: FR-003, FR-007.` */}
+{/* Mỗi quyết định PHẢI có `Affects:` (danh sách FR, hoặc `all`). Không có thì không executor nào thấy quyết định đó. */}
 
 {/* Mô tả delta — những gì THAY ĐỔI so với hệ thống hiện tại */}
 
 - **Thêm mới:** [Component / service mới]
 - **Thay đổi:** [Component / service có thay đổi]
 - **Xóa bỏ:** [Component / service deprecated]
+
+- **D1: [Tên quyết định]** — [Lựa chọn], because [lý do]. Affects: FR-001, FR-002.
+- **D2: [Quyết định áp dụng cho mọi task]** — [Lựa chọn], because [lý do]. Affects: all.
+
+### 6.4 Code Baseline & Facts
+
+{/* Mọi dữ kiện về code HIỆN CÓ mà thiết kế dựa vào (topic đang phát, envelope, cột có sẵn, entry point đang tồn tại) ghi ở đây, mỗi dòng một dữ kiện kiểm được. `sd-facts-check` kiểm từng dòng tại commit baseline và trên nhánh base; `/sf:doctor` cảnh báo khi nhánh base đã đi xa hơn baseline. Ref: `path/to/File.ext#symbol`, `path/to/file`, hoặc `ClassName#member`. Bảng baseline do `sd-baseline --write` ghi, không gõ tay. Feature không dựa vào code có sẵn → xoá sub-section này. */}
+
+| Repo        | Commit       | Ref          | Fetched    |
+|-------------|--------------|--------------|------------|
+| service-a   | 0123abcd4567 | origin/main  | YYYY-MM-DD |
+
+| ID    | Repo      | Ref                                                    | Fact                                              | Affects |
+|-------|-----------|--------------------------------------------------------|---------------------------------------------------|---------|
+| CF-01 | service-a | `src/main/java/.../EventProperties.java#topicPrefix`   | Topic = prefix + eventType, payload không envelope | FR-003  |
+| CF-02 | service-b | `ReadModelRepository#findSummary`                      | SELECT liệt kê cột tay — cột mới phải thêm vào đây | FR-006  |
 
 ---
 
@@ -273,6 +306,18 @@ erDiagram
 **Estimated downtime:** [X phút / Zero downtime]
 
 **Rollback plan:** [Mô tả cách rollback nếu migration thất bại]
+
+---
+
+## 8. Event Contracts
+
+{/* Tuỳ chọn. Chỉ viết khi feature phát hoặc nghe event. Mỗi dòng một hợp đồng; producer và consumer phải có FR, và ít nhất một TC mức `it` (sd-lint cảnh báo nếu thiếu). Không có event → xoá section này. */}
+
+| ID    | Topic / Queue            | Key          | Payload / Envelope                    | Producer → Consumer          | Ordering source      | Idempotency key        | Affects        |
+|-------|--------------------------|--------------|---------------------------------------|------------------------------|----------------------|------------------------|----------------|
+| EV-01 | `domain.entity.event.v1` | `entityId`   | Envelope `{eventId, occurredAt, data}`| service-a → service-b        | partition by key     | `eventId` (dedupe table, cùng transaction) | FR-003, FR-006 |
+
+{/* Ordering source: partition, LSN / version column, hay đồng hồ ứng dụng — ghi rõ, và ghi điều gì xảy ra khi hai pod lệch giờ. */}
 
 ---
 
@@ -609,6 +654,17 @@ sequenceDiagram
 
 > One sequence diagram is the pattern. Add one per non-trivial internal flow — scheduler tick, retry/compensation, state transition.
 
+## 11. Caller Matrix
+
+{/* Tuỳ chọn. Viết khi một rule / chốt chặn phải áp dụng ở MỌI đường vào: liệt kê đủ API public, internal, consumer, scheduler, admin tool. Mỗi dòng phải có FR (và TC) chứng minh đường vào đó qua chốt; dòng không có FR là lỗ hổng. Không có → xoá section này. */}
+
+| ID    | Entry point                      | Kind       | Guard                         | Affects | Notes                         |
+|-------|----------------------------------|------------|-------------------------------|---------|-------------------------------|
+| CM-01 | `POST /api/v1/transfers`         | public API | chặn khi giấy tờ hết hạn      | FR-008  |                               |
+| CM-02 | `transfer-request` consumer      | consumer   | chặn khi giấy tờ hết hạn      | FR-009  | đường vào không qua API       |
+
+---
+
 ## 12. Error Handling & Resilience
 
 ### 12.1 Error Classification
@@ -687,6 +743,14 @@ sequenceDiagram
 - [Dependency A] — Fallback: [Mô tả behavior khi dependency down]
 - [Dependency B] — Fallback: [Mô tả behavior]
 
+### 12.6 Known Risks
+
+{/* Rủi ro đã biết mà người implement phải tránh. Mỗi dòng có Affects để tới đúng executor. Không có → xoá sub-section này. */}
+
+| ID    | Risk                                                          | Mitigation                                         | Affects |
+|-------|---------------------------------------------------------------|----------------------------------------------------|---------|
+| RK-01 | [Lệnh phát lại đọc ảnh chụp ngoài transaction, ghi đè bản mới] | [Đọc + ghi outbox trong cùng transaction, khoá dòng] | FR-010  |
+
 ---
 
 ## 13. Testing Strategy
@@ -734,17 +798,29 @@ Anything else stays at `unit` or `slice`.
 
 ---
 
+## 14. Rollout
+
+{/* Tuỳ chọn. Viết khi deploy có thứ tự giữa các repo, có feature flag, backfill / phát lại, hoặc bước kiểm sau deploy. `rollout-order` đọc bảng này theo thứ tự ID để in thứ tự merge / deploy theo repo khi đóng phase. Không có → xoá section này. */}
+
+| ID    | Repo       | Change                                   | Flag                     | Verify after deploy           | Rollback               | Affects |
+|-------|------------|------------------------------------------|--------------------------|-------------------------------|------------------------|---------|
+| RO-01 | shared-sdk | Publish artifact có field mới            | —                        | artifact có trên registry     | giữ bản cũ             | FR-001  |
+| RO-02 | service-b  | Consumer đọc field mới                   | `feature.x.enabled=false`| consumer lag bình thường      | tắt flag               | FR-006  |
+| RO-03 | service-a  | Producer phát field mới                  | —                        | event mẫu có field            | revert                 | FR-003  |
+
+---
+
 ## 15. Open Questions
 
 {/* Lean SD: include only while a question is still open. */}
 
-{/* Các câu hỏi chưa có quyết định, cần làm rõ trước khi implement */}
+{/* Các câu hỏi chưa có quyết định. Câu nào code vẫn viết được thì ghi Default (giả định đang dùng) và Blocking = no; Affects chỉ ra FR sẽ phải sửa nếu câu trả lời khác Default. Câu Blocking = yes còn Open thì cổng duyệt không cho seed task. */}
 
-| ID   | Question                                           | Status     | Decision By | Decision              |
-|------|----------------------------------------------------|------------|-------------|------------------------|
-| Q-01 | [Câu hỏi cần làm rõ 1]                            | Open       | [Owner]     | —                      |
-| Q-02 | [Câu hỏi cần làm rõ 2]                            | Resolved   | [Owner]     | [Quyết định đã chọn]  |
-| Q-03 | [Câu hỏi về business rule]                        | Open       | [Product]   | —                      |
+| ID   | Question                                           | Status     | Default                         | Blocking | Affects | Decision              |
+|------|----------------------------------------------------|------------|---------------------------------|----------|---------|------------------------|
+| Q-01 | [Câu hỏi cần làm rõ 1]                            | Open       | [Giả định đang dùng]            | no       | FR-004  | —                      |
+| Q-02 | [Câu hỏi cần làm rõ 2]                            | Resolved   | —                               | no       | FR-002  | [Quyết định đã chọn]  |
+| Q-03 | [Câu hỏi về business rule chưa có mặc định]       | Open       | —                               | yes      | FR-007  | —                      |
 
 ---
 

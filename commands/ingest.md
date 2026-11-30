@@ -1,6 +1,6 @@
 ---
 description: Ingest an approved SRS into a Solution Design (SD) draft + CONTEXT.md + tasks seed + traceability. Replaces manual "convert SRS to SD" prompting. No file / just an idea? Bare invocation interviews you and writes the SRS first (AI-elicited input beats hand-typed prose).
-argument-hint: "[<path/to/srs.md> | --idea \"<seed>\"] [--type api|internal|hybrid|auto] [--epic <slug>] [--full]"
+argument-hint: "[<path/to/srs.md> | --from-design <path/to/plan.md> | --idea \"<seed>\"] [--type api|internal|hybrid|auto] [--epic <slug>] [--full]"
 allowed-tools: Read, Write, Edit, Bash, Agent
 ---
 
@@ -34,6 +34,15 @@ If `$ARGUMENTS` carries **no file path** (bare `/sf:ingest`, or `--idea "<seed>"
 
 With a file path given, skip Mode 0 and go straight to the Steps.
 
+## Mode D — `--from-design <plan.md>`: the input is an approved design, not an SRS
+
+Use it when developers designed the feature themselves (no SRS from the SD / Product team) and the source of truth is an approved plan or design doc. Writing an SRS slice by hand just to feed the pipeline gives three documents describing one design, and they drift.
+
+- Run the Steps with `path = <plan.md>`. `srs-snapshot` freezes the plan as the baseline (a later `/sf:resync` diffs the plan the same way).
+- Pass-1 harvests little from a plan: `EMPTY_HARVEST` is expected here, not a problem to fix.
+- Spawn sd-author (STEP 4) with an extra line `Input kind: design`. It maps the plan's sections onto the SD (rules → FR rows with `Source: <plan>:<line>`, principles → §6.3 decisions, claims about code → §6.4 facts, events → §8, flow matrix → §11, test table → §13.2, deploy order → §14, questions with proposed answers → §15 Default) instead of re-deriving them.
+- After the human approves the SD (STEP 8), mark the plan superseded so nobody keeps editing it: insert, right under its title, `> **Superseded by \`.spec-flow/specs/<feature>/SD.md\` on <YYYY-MM-DD>.** Change the SD (\`/sf:change\`), not this file.` This is the only edit to the plan.
+
 > **Resume (interrupted ingest).** Re-running on a feature that already has artifacts = a RESUME, not a restart: **skip every step whose output already exists.** Do NOT re-run `srs-snapshot` (it would add a dup baseline) and do NOT re-run `sd-skeleton` on an existing SD — the engine **refuses to overwrite an existing SD without `--force`** (that protects sd-author's / your cleaned SD). Continue from the first **missing** artifact: SD still has TODOs → re-spawn **sd-author**; no `trace.json` → `trace-build`; trace exists → the STEP 8 gate. `/sf:status` reads the disk and tells you the exact missing step.
 
 ## Steps
@@ -62,6 +71,8 @@ With a file path given, skip Mode 0 and go straight to the Steps.
 
    The sequence here matches §10.7 of the SD: srs-snapshot → epic-new (idempotent) → epic-attach → continue with sd-skeleton.
 
+   **Earlier phases of the same epic are inputs, not history.** For each sub-feature `epic-show --epic <slug>` lists as shipped, run `node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs drift-shipped --feature <phase>`. A `file-gone` or `fact-gone` entry means code an earlier phase shipped (and its SD still calls done) is no longer on the base branch: tell the user and pass it to sd-author, because this phase may be designed on top of it. Pass the SDs of the phases this one builds on to sd-author as well; it records them as §1.1 related artifacts so the executors read them.
+
    Then create the work branch (per `config.json → branching`):
    ```
    node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs branch-ensure --kind sd --name <feature>
@@ -86,10 +97,15 @@ With a file path given, skip Mode 0 and go straight to the Steps.
    ```
    Spawn **sd-author** with: SRS path + SD draft from step 3 + `CONTEXT.md` (if present) + `--type` **+ an explicit first line of the spawn prompt: `Author all SD/CONTEXT prose in language: <config.language>` (e.g. `vi`).** Pass this even though sd-author also reads `config.json` — surfacing it explicitly is what makes the language actually take effect (a buried rule the sub-agent may skip is not enough). If `config.language` is `en`, no directive needed. Add a second line `SD detail: <stats.detail from step 3>`. **Model:** read `config.json → models.sdAuthor`; if set to a non-null value, pass it as the Agent tool's `model` param. If absent/`null` (the default), omit the param — sd-author inherits the main session's model.
 
+   **Multi-repo:** add the repo map (`config.repos`, name → path) to the spawn prompt so sd-author can check code facts in each service. Mode D: add `Input kind: design`.
+
    sd-author will:
    - Merge fragmented/list-intro FR rows into atomic requirements; drop non-requirements.
    - Derive TC rows from BL failure rules + corresponding §12.2 error codes.
    - Fill §6 Architecture, §9.4/§10.8 Sequence Diagrams, §10.4 State Management.
+   - Bind every decision, risk, contract, caller row, rollout step, open question and related artifact to the FRs it constrains (`Affects:`), so `sd-slice` hands it to the right executor.
+   - Check claims about existing code (Grep / Read, read-only) and record them as §6.4 code facts.
+   - Write §8 / §11 / §14 when the feature has events, several entry points into a guarded rule, or a cross-repo deploy order.
    - Leave `TODO:MANUAL-REVIEW` only where genuinely ambiguous.
    - Lean SD: return its Pass-2 summary in its reply. Relay the summary to the user in step 8; do not write it into the SD.
 
@@ -109,6 +125,15 @@ With a file path given, skip Mode 0 and go straight to the Steps.
    ```
    This is the single source of truth read by both `branch-ensure` (so a later re-branch / `/sf:bug` / `/sf:change` scopes automatically, no `--repos` flag needed) and `verify-code` (declared intent scopes the gate above file-links). Skip on single-repo projects. If you scoped the early STEP 2 branch with `--repos`, declare the same set here so it persists.
 
+6b. **Code baseline + facts** (skip when the SD has no §6.4 code facts and the feature is single-repo)
+   ```
+   node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs sd-baseline --feature <feature> --write
+   node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs sd-facts-check --feature <feature>
+   ```
+   The first records `repo@commit` for every repo the SD relies on, so `/sf:doctor` can later say when the base branch moved past the design. The second checks every §6.4 fact at that commit. A `problems[]` entry is a fact the design is built on that is false: send it back to sd-author (or fix the SD with the user) before the gate. Do not approve an SD built on a false fact; it is the most expensive kind of bug to find later.
+
+6c. **Design review** — per `config.json → ingest.designReview` (default `"auto"`: run when the SD has any §6.4 fact, §8 contract, §11 caller row or §14 step, or spans more than one repo; `"always"`; `"off"`). Follow `/sf:design-review <feature>` (commands/design-review.md): one read-only `sd-reviewer` per repo answers the fixed checklist with `path:line` evidence and the result lands in `.spec-flow/specs/<feature>/DESIGN-REVIEW.md`. Blocking findings that stay open keep the STEP 8 gate closed.
+
 7. **Update state**
    ```
    node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs state-update \
@@ -117,7 +142,12 @@ With a file path given, skip Mode 0 and go straight to the Steps.
    **Check `data.warnings`** — `.spec-flow/trace.json`/`STATE.md` are a GLOBAL singleton mirror shared by every concurrent feature; an `ACTIVE FEATURE SWITCHED` warning here (or from `trace-build` in step 6) means this ingest just moved the mirror away from a feature with no ship record. Surface it to the user — if that other feature is still open, its position is no longer reflected by the global mirror (its durable state at `.spec-flow/specs/<feature>/STATE.md` is untouched, but nothing points at it until someone re-runs `state-update --feature <that-feature>`).
 
 8. **Gate — SD approval is the human control point; do NOT seed tasks yet**
-   Count remaining `TODO:MANUAL-REVIEW` markers with `grep -cE '\*\*TODO:MANUAL-REVIEW\*\*' <SD path>` — a **bare `grep TODO:MANUAL-REVIEW` is wrong** and over-counts: the string legitimately appears in the Pass-1 preamble banner, sd-author's Pass-2 summary (`TODO:MANUAL-REVIEW remaining: 0`), and revision-history entries recording markers that were already cleared. Only the **bold** `**TODO:MANUAL-REVIEW**` form is an unresolved marker — including one embedded mid-line inside a table cell (§5.1/§5.2/§12.2/§13.2 placeholder rows) or list item, not just a standalone blockquote. (`status-report` / `/sf:doctor --sd` already report the anchored count — prefer reading that over grepping.) Report: SD path, design type, section coverage (FR count, TC count, unresolved TODOs), and the full list of each TODO location and reason. **Refuse to call `parse_prd` while any `TODO:MANUAL-REVIEW` remains.** Then **STOP and hand back to the human** to review + get leader approval — this is the one gate that is theirs. (`task-master parse-prd` itself also refuses with `SD_NOT_APPROVED` when the `--input` SD still has unresolved markers, so an accidental/early call is caught even if this instruction is skipped — `--force` is the explicit, intentional override, not a routine flag.)
+   ```
+   node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs sd-lint --feature <feature>
+   ```
+   `ready: true` is the gate. `blockers` lists everything that keeps it closed: unresolved `TODO:MANUAL-REVIEW` markers, §15 questions that are `Open` and `Blocking: yes`, and open blocking findings in `DESIGN-REVIEW.md`. `warnings` are not blocking but go into the report: decisions / risks with no `Affects` (no executor will see them), open questions with no Default, event contracts with no `it` TC, entry points with no FR, missing artifacts. Report every blocker and warning to the human with its line.
+
+   To count markers by hand: count remaining `TODO:MANUAL-REVIEW` markers with `grep -cE '\*\*TODO:MANUAL-REVIEW\*\*' <SD path>` — a **bare `grep TODO:MANUAL-REVIEW` is wrong** and over-counts: the string legitimately appears in the Pass-1 preamble banner, sd-author's Pass-2 summary (`TODO:MANUAL-REVIEW remaining: 0`), and revision-history entries recording markers that were already cleared. Only the **bold** `**TODO:MANUAL-REVIEW**` form is an unresolved marker — including one embedded mid-line inside a table cell (§5.1/§5.2/§12.2/§13.2 placeholder rows) or list item, not just a standalone blockquote. (`status-report` / `/sf:doctor --sd` already report the anchored count — prefer reading that over grepping.) Report: SD path, design type, section coverage (FR count, TC count, unresolved TODOs), and the full list of each TODO location and reason. **Refuse to call `parse_prd` while `sd-lint` reports any blocker.** Then **STOP and hand back to the human** to review + get leader approval — this is the one gate that is theirs. (`task-master parse-prd` itself also refuses with `SD_NOT_APPROVED` when the `--input` SD still has unresolved markers, a blocking open question or an open blocking design-review finding, so an accidental/early call is caught even if this instruction is skipped — `--force` is the explicit, intentional override, not a routine flag.)
 
    **After the human approves, the rest is the AGENT's job — not a list of CLI chores for the user.** Run `/sf:checklist` (scaffolds `CHECKLIST.yaml`), then `/sf:phase`, which seeds the tasks itself under a per-feature `--tag`. The seeding mechanics (the three-phase `parse-prd` handoff) live in `/sf:phase` Step 0 — do not duplicate them here, and do not run `parse-prd` from `/sf:ingest`.
 
@@ -134,10 +164,12 @@ With a file path given, skip Mode 0 and go straight to the Steps.
 - `.spec-flow/trace.json` (FR/TC/error/state nodes + links)
 - `.spec-flow/snapshots/<feature>-001.md` (SRS baseline)
 - `.spec-flow/STATE.md` (position index)
+- `.spec-flow/specs/<feature>/DESIGN-REVIEW.md` (when the design review ran)
 - Summary: section coverage, unresolved `TODO:MANUAL-REVIEW` list, inferred design type.
 
 ## Pipeline recap
 ```
-srs-snapshot → sd-skeleton (harvest) → sd-author (clean) → trace-build → trace-repos (multi-repo) → state-update
+srs-snapshot → sd-skeleton (harvest) → sd-author (clean, anchored, facts checked) → trace-build → trace-repos (multi-repo)
+  → sd-baseline + sd-facts-check → design review (sd-reviewer per repo → DESIGN-REVIEW.md) → state-update → sd-lint gate
 ```
-No `parse_prd` until SD has zero `TODO:MANUAL-REVIEW`.
+No `parse_prd` until `sd-lint` reports `ready: true`.

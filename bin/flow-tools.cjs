@@ -15,6 +15,7 @@
  *           task-baseline, taskmaster-model-plan, taskmaster-model-check,
  *           epic-new, epic-attach, epic-list, epic-show, epic-close, bug-new, bug-list, branch-ensure,
  *           backlog-new, backlog-list, backlog-set,
+ *           sd-lint, sd-facts-check, sd-baseline, rollout-order, drift-shipped,
  *           learn, doctor, status-report
  */
 'use strict';
@@ -36,6 +37,7 @@ const verify = require('../lib/verify.cjs');
 const review = require('../lib/review.cjs');
 const taskCli = require('../lib/task-cli.cjs');
 const sdSlice = require('../lib/sd-slice.cjs');
+const sdGates = require('../lib/sd-gates.cjs');
 
 // =====================================================================
 //  COMMANDS (workflow). Static commands live in lib/maintenance.cjs; the
@@ -164,6 +166,7 @@ const commands = {
   ...verify,
   ...review,
   ...taskCli,
+  ...sdGates.commands,
   'srs-snapshot'(args) {
     const src = args.srs;
     if (!src) return err('MISSING_ARG: --srs <path>');
@@ -925,9 +928,16 @@ const commands = {
       nextStep = 'No SD — run `/sf:ingest <srs>`.';
     } else {
       let sdTodos = 0;
-      try { sdTodos = countSdTodos(fs.readFileSync(sdPath, 'utf8')); } catch {}
+      let sdOtherBlockers = [];
+      try {
+        const sdText = fs.readFileSync(sdPath, 'utf8');
+        sdTodos = countSdTodos(sdText);
+        sdOtherBlockers = sdGates.sdGate(sdText, { sdPath }).blockers.filter((b) => !b.startsWith('TODO_MANUAL_REVIEW'));
+      } catch {}
       if (sdTodos > 0) {
         nextStep = `SD has ${sdTodos} \`TODO:MANUAL-REVIEW\` — clear + approve, then \`/sf:checklist ${featureName}\` (no \`parse_prd\` until 0).`;
+      } else if (sdOtherBlockers.length && totalTasks === 0) {
+        nextStep = `SD has ${sdOtherBlockers.length} blocker(s) (blocking question or design-review finding) — \`sd-lint --feature ${featureName}\` lists them; resolve before \`parse_prd\`.`;
       } else if (!fs.existsSync(checklistPath)) {
         nextStep = `SD clean — \`/sf:checklist ${featureName}\`.`;
       } else if (totalTasks === 0) {
@@ -1136,14 +1146,25 @@ const commands = {
     const sdText = fs.readFileSync(sdPath, 'utf8');
     const s = sdSlice.sliceSd(sdText, ids);
     const rel = path.relative(process.cwd(), sdPath) || sdPath;
+    // Sections written for a human reader only (background, goals, the §6.1
+    // diagram, revision history, glossary): flagged in the outline so the
+    // executor does not spend a read on them.
+    const HUMAN_ONLY_RE = /^(2\.?\s|2\.\d|3\.1\b|3\.3\b|6\.1\b|revision history|appendix|glossary)/i;
     const outlineMd = s.outline
       .filter((h) => h.level >= 2) // the H1 title spans the whole file — no information
-      .map((h) => `${'  '.repeat(h.level - 2)}- L${h.from}-${h.to} ${h.title}`)
+      .map((h) => `${'  '.repeat(h.level - 2)}- L${h.from}-${h.to} ${h.title}${HUMAN_ONLY_RE.test(h.title) ? ' (human-only, skip)' : ''}`)
       .join('\n');
+    const boundKinds = Object.entries(s.bound || {});
+    const boundLine = boundKinds.length
+      ? ` Bound design context is included and is just as binding: ${boundKinds.map(([k, v]) => `${k} ${v.join(', ')}`).join('; ')}.`
+      : '';
     const head = ids.size
-      ? `> SD slice for ${args.task ? `task ${args.task}` : 'ids'}: ${[...ids].join(', ')} — from ${rel} (${s.sdLines} lines). These rows are the binding spec for this task. For any other section (sequence/state diagrams, data model, decisions) read ${rel} by the line range in the outline below — do not read the whole file.`
-      : `> No FR/TC id found for ${args.task ? `task ${args.task}` : 'this request'} (chore task, or the task text names none). Use the outline to read only the sections the task touches in ${rel}.`;
-    const markdown = [head, '', s.markdown, '', `## SD outline (${rel})`, '', outlineMd, ''].join('\n').replace(/\n{3,}/g, '\n\n');
+      ? `> SD slice for ${args.task ? `task ${args.task}` : 'ids'}: ${[...ids].join(', ')} — from ${rel} (${s.sdLines} lines). These rows are the binding spec for this task.${boundLine} For any other section (sequence/state diagrams, data model) read ${rel} by the line range in the outline below — do not read the whole file.`
+      : `> No FR/TC id found for ${args.task ? `task ${args.task}` : 'this request'} (chore task, or the task text names none).${boundLine} Use the outline to read only the sections the task touches in ${rel}.`;
+    const artifactsMd = (s.artifacts || []).length
+      ? ['## Read before coding', '', 'Artifacts the SD binds to this task. Open each one before writing code; they carry rules the rows above only point at.', '', ...s.artifacts.map((a) => `- ${a.id}: \`${a.path}\`${/^https?:/i.test(a.path) || fs.existsSync(path.resolve(process.cwd(), a.path)) ? '' : ' (NOT FOUND — report it)'}`)].join('\n')
+      : '';
+    const markdown = [head, '', s.markdown, '', artifactsMd, '', `## SD outline (${rel})`, '', outlineMd, ''].join('\n').replace(/\n{3,}/g, '\n\n');
     if (args.out) { ensureDir(path.dirname(args.out)); fs.writeFileSync(args.out, markdown); }
 
     const warnings = [];
@@ -1157,6 +1178,8 @@ const commands = {
       via,
       expanded: s.ids.filter((i) => !ids.has(i)),
       errorCodes: s.errorCodes,
+      bound: s.bound,
+      artifacts: s.artifacts,
       sdLines: s.sdLines,
       sliceLines: markdown.split('\n').length,
       out: args.out || null,

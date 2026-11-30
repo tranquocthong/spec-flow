@@ -22,18 +22,27 @@ No SRS is the normal case. Run `/sf:ingest` bare and it asks about the actor, th
 /sf:ingest <srs.md>
    srs-snapshot        frozen baseline for future diffs
    sd-skeleton         deterministic harvest into the SD template (dirty by design)
-   sd-author (AI)      cleans the harvest into atomic FR/TC, fills architecture, API, state
+   sd-author (AI)      cleans the harvest into atomic FR/TC, fills architecture, API, state,
+                       binds every decision / risk / contract to its FRs, checks code facts
    trace-build         FR <-> TC <-> error <-> state links in trace.json
+   sd-baseline         records repo@commit the design was checked against
+   sd-facts-check      every claim about existing code, re-checked at that commit
+   design review (AI)  one read-only sd-reviewer per repo answers a fixed checklist
+                       (ordering, replay, idempotency, entry points, version skew, ...)
+                       -> DESIGN-REVIEW.md
    state-update        STATE.md with a deterministic next step
         |
-   GATE  clear TODO:MANUAL-REVIEW markers, review, approve      <- your only control point
+   GATE  sd-lint ready: no TODO:MANUAL-REVIEW, no open blocking question,
+         no open blocking review finding; review, approve      <- your only control point
         |
 /sf:checklist <feature>          SD section 13.2 -> CHECKLIST.yaml, co-located with the SD
         |
 /sf:phase <feature>
    parse-prd            seeds one task per FR under a per-feature tag (only after 0 TODO)
    route --sd           scores each FR 1-10:  1-3 fast  |  4-7 expand into subtasks  |  8-10 research first
-   per task             hybrid-executor writes code -> trace-link records files -> smoke run
+   per task             sd-slice: the task's FR/TC rows + the decisions, facts, contracts,
+                        risks, caller rows, rollout steps and artifacts bound to them
+                        hybrid-executor writes code -> trace-link records files -> smoke run
                         PASS: done + state-update      FAIL: halt and surface
         |
    regression run       checklist-to-verification hook writes VERIFICATION.md
@@ -46,6 +55,10 @@ No SRS is the normal case. Run `/sf:ingest` bare and it asks about the actor, th
 ```
 
 The SRS harvest is intentionally dirty. Judge the SD after `sd-author`, not the skeleton.
+
+**No SRS, but an approved plan?** `/sf:ingest --from-design <plan.md>` takes the plan as the input: sd-author maps its sections onto the SD instead of re-deriving them, and after approval the plan is marked superseded so only the SD stays alive.
+
+**What the executor sees.** Each task's executor gets only the SD it needs (`sd-slice`): its FR and TC rows, and every anchored item whose `Affects` names one of those FRs or says `all`. Anchored items have ids: decisions `D1` (§6.3), code facts `CF-01` (§6.4), event contracts `EV-01` (§8), caller-matrix rows `CM-01` (§11), known risks `RK-01` (§12.6), rollout steps `RO-01` (§14), open questions `Q-01` (§15) and related artifacts `AR-01` (§1.1, listed as files to read before coding). A decision with no `Affects` reaches nobody, so `sd-lint` and `/sf:doctor` warn about it. §8, §11 and §14 are optional and meant for cross-service work.
 
 ### Flow 1b. Epic split
 
@@ -102,7 +115,7 @@ For code written before you adopted spec-flow, do not retro-generate an SD. The 
 ## Gates that never move
 
 1. **`/sf:ingest` never implements.** It stops at the SD review gate. Discussing a feature is not permission to build it.
-2. **No task seeding while the SD has a `TODO:MANUAL-REVIEW` marker.** Layer 2 is `drift-check` (error codes in code versus SD section 12.2) and the `sd-drift-detect` hook (file edits outside the trace). Both advisory.
+2. **No task seeding while `sd-lint` reports a blocker:** a `TODO:MANUAL-REVIEW` marker, an open §15 question marked `Blocking`, or an open blocking finding in `DESIGN-REVIEW.md`. Layer 2 is `drift-check` (error codes in code versus SD section 12.2) and the `sd-drift-detect` hook (file edits outside the trace). Both advisory.
 3. **`CHECKLIST.yaml` exists before the first task is implemented.**
 4. **`verify-code` runs before every smoke run.** Tests, coverage threshold, forbidden patterns, secret scan, driven by config. Unconfigured means skipped, not blocked.
 5. **`review` becomes `done` only after smoke passes.** A feature ships only when regression passes and `VERIFICATION.md` reads `status: passed`. A test that executed nothing is `notVerified`, and holds the status at `incomplete`.
@@ -152,7 +165,7 @@ Everything policy-shaped lives as data in `.spec-flow/config.json`, seeded by `/
 **Models.** Which model spawns each agent is config, not hardcoded. `null` inherits the session's model.
 
 ```json
-"models": { "sdAuthor": null, "hybridExecutor": "sonnet" }
+"models": { "sdAuthor": null, "hybridExecutor": "sonnet", "codeReviewer": "sonnet", "sdReviewer": "sonnet" }
 ```
 
 **AI mode for task generation.** Default is `agent-native`: the active Claude Code or Codex session fulfils a generation spec and the engine validates and imports the result. For CI or cron with no host agent, set `taskCore.headlessFallback` to an HTTP endpoint, model and key from the environment. Off by default, and the engine opens no HTTP client unless it is configured. Details in [docs/ai-hybrid-usage.md](ai-hybrid-usage.md).
@@ -181,6 +194,8 @@ Everything policy-shaped lives as data in `.spec-flow/config.json`, seeded by `/
 **Language.** `language: "vi"` makes the agent reply and author SD prose in Vietnamese. Code, identifiers, commit messages, section headings and FR/TC ids stay English. SRS harvesting understands English and Vietnamese keyword packs.
 
 **SD detail.** `sd.detail` is `"lean"` (the default) or `"full"`. A lean SD keeps what the engine, the executor and the reviewer read and leaves out the sections written only for a human reader: §2 Background, §3.1 Goals, the §6.1 diagram, revision history, the glossary, and long decision records (about 20% of an SD, measured on 292 shipped ones). Use `"full"`, or `/sf:ingest --full` for one feature, when the SD is also a document a leader or another team reads. `/sf:resync` and `/sf:change` keep the level an SD was written at; an SD written before this setting existed counts as full.
+
+**Design review.** `ingest.designReview` is `"auto"` (the default), `"always"` or `"off"`. Before the approval gate, `/sf:ingest` runs `/sf:design-review`: one read-only `sd-reviewer` per repo answers a fixed checklist (`templates/design-review-checklist.md`: facts, ordering, replay, idempotency, entry points, version skew, null/unknown values, in-flight work, read paths) with `path:line` evidence and writes `DESIGN-REVIEW.md`. `"auto"` runs it only when the SD has code facts, event contracts, caller-matrix rows or rollout steps, or spans more than one repo. Add project-specific classes under `## Design Review` in `project-author.md`. `models.sdReviewer` picks the reviewer's model.
 
 **Phase.** Options for `/sf:phase`, all under `phase`:
 
@@ -224,7 +239,7 @@ The release workflow runs the Node and Python suites on Node 18 and 22, builds a
 
 Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 
-`bin/flow-tools.cjs` is the deterministic workflow engine, 41 subcommands. `bin/task-master` is the task engine with AI-shaped operations (`parse-prd`, `expand`, `update`, `research`) that are fulfilled by the host session.
+`bin/flow-tools.cjs` is the deterministic workflow engine, 46 subcommands. `bin/task-master` is the task engine with AI-shaped operations (`parse-prd`, `expand`, `update`, `research`) that are fulfilled by the host session.
 
 <details><summary><code>flow-tools.cjs</code> subcommands</summary>
 
@@ -246,6 +261,11 @@ Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 | | `trace-impact --ids / --keywords / --changeset` | impacted FR, TC, error, task and file nodes |
 | | `trace-repos --feature [--set]` | declare or read the repo subset a feature targets |
 | | `drift-check --feature` | error codes in code versus SD section 12.2, `spec-not-evidenced` and `impl-not-specced` |
+| | `drift-shipped --feature [--ref]` | for a shipped feature: files each FR was built in that are gone from the base branch, commits since the ship that touched them, and §6.4 facts that no longer hold |
+| SD context | `sd-lint --feature [--sd]` | the approval gate: `ready`, `blockers` (TODO markers, blocking open questions, open blocking design-review findings) and `warnings` (decisions/risks bound to no FR, questions with no Default, events with no `it` TC, entry points with no FR, missing artifacts, dangling ids) |
+| | `sd-facts-check --feature [--fetch]` | every §6.4 code fact checked at the repo's baseline commit and on the base branch: `holds`, `false-at-baseline`, `stale-on-base`, `false-on-base` |
+| | `sd-baseline --feature [--ref] [--write]` | the commit each repo the SD relies on is at; `--write` records it in §6.4 |
+| | `rollout-order --feature` | §14 steps in order and the repo merge / deploy order they imply |
 | Verify | `verify-collect --results` | runner output into `VERIFICATION.md` truths, `notVerified` holds status at `incomplete`; when the result carries `tests` rows it also writes a `## Summary` with per-suite (and, if rows carry an `evidence` label, per-evidence) counts |
 | | `verify-code [--feature] [--repos]` | tests, coverage, forbidden patterns, secret scan, scoped to the repos a feature touched |
 | Review | `review-scope [--feature]` | whether the optional pre-ship review runs (`config.phase.codeReview`: off by default, or ask, always) and over what: base branch, `<base>...HEAD`, the files from `file-links.json`, plus any prior verdict and whether HEAD moved past it |
@@ -256,7 +276,7 @@ Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 | | `checkpoint-write` / `checkpoint-clear` | mid-task checkpoint |
 | | `task-baseline --feature [--apply]` | mark tasks done from verification evidence only, dry-run by default |
 | | `wave-plan [--max]` | ready set of pending tasks whose dependencies are done |
-| | `sd-slice --feature (--task <id> \| --ids) [--out]` | the SD rows one task covers (FR, its TCs, the error codes they name) plus a line-numbered outline; `/sf:phase` pastes it into the executor prompt instead of the SD path |
+| | `sd-slice --feature (--task <id> \| --ids) [--out]` | the SD rows one task covers (FR, its TCs, the error codes they name), the design context bound to them (`data.bound`), a "Read before coding" list of artifacts, and a line-numbered outline that flags human-only sections; `/sf:phase` pastes it into the executor prompt instead of the SD path |
 | Records | `bug-new` / `bug-list` | bug records in `.spec-flow/bugs/` |
 | | `backlog-new --title --priority high\|medium\|low` / `backlog-list [--status] [--epic] [--feature]` / `backlog-set --id [--priority] [--status]` | deferred-work records in `.spec-flow/backlog/`, listed in priority order; priority is required on create; hand-written files without the record marker are still listed (`legacy`, priority `unset`) and never rewritten by a list |
 | | `epic-new --name [--subs]` / `epic-attach --epic --feature` / `epic-list` / `epic-show --epic` | epic workspaces: `.spec-flow/epics/<slug>/` with `EPIC.md` plus `srs/ decisions/ state/ assets/` for cross-phase docs; a feature joins one epic (`specs/<feature>/EPIC` points back); progress is computed from each sub-feature's tasks and ship record; single-file epics still read, never auto-migrated |

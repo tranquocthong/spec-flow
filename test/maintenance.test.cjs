@@ -58,7 +58,7 @@ test('init-project: auto-detects java-maven from pom.xml (mvn, not gradle) (#3)'
   });
 });
 
-const MODELS_DEFAULT = { sdAuthor: null, hybridExecutor: 'sonnet', codeReviewer: 'sonnet', taskmaster: { main: 'sonnet', research: 'sonnet' } };
+const MODELS_DEFAULT = { sdAuthor: null, hybridExecutor: 'sonnet', codeReviewer: 'sonnet', sdReviewer: 'sonnet', taskmaster: { main: 'sonnet', research: 'sonnet' } };
 
 test('init-project: seeds config.models (sdAuthor inherits, hybridExecutor + codeReviewer pinned to sonnet, taskmaster seeded)', () => {
   inTmp(() => {

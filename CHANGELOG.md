@@ -2,6 +2,33 @@
 
 All notable changes to spec-flow. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions are git tags on `main`.
 
+## [1.0.0] — 2026-11-29
+
+Found while turning a five-repo, event-driven plan into an SD: an executor implements one task from its FR rows, and everything else the SD knew reached it only by accident. In the nine SDs this repo shipped with spec-flow, 54 of 60 architecture decisions named no FR and were referenced by no FR row, so `sd-slice` handed them to no executor. The plan itself was built on a topic and an envelope that did not exist on main, and it took three hand-run audit agents to find that out.
+
+### Changed (breaking)
+
+- **The approval gate is `sd-lint`, not a marker count.** An open §15 question with `Blocking: yes` and an open blocking finding in `DESIGN-REVIEW.md` now block `parse-prd` (`SD_NOT_APPROVED`) exactly like an unresolved `TODO:MANUAL-REVIEW`, and `/sf:doctor` and `/sf:status` report them. `--force` still overrides. An SD without those sections is gated as before.
+- **SD template.** §8, §11 and §14 are back as optional cross-service sections: §8 Event Contracts (topic, key, envelope, ordering source, idempotency key), §11 Caller Matrix (every entry point into a guarded rule), §14 Rollout (deploy order by repo, flags, post-deploy check, rollback). New §1.1 Related Artifacts, §6.4 Code Baseline & Facts and §12.6 Known Risks. §15 gains `Default`, `Blocking` and `Affects` columns. Numbering of existing sections is unchanged.
+- **`sd-slice` output.** Besides the FR / TC / error-code rows, the slice now carries every anchored item bound to the task, a `Read before coding` list, and marks human-only sections in the outline. New JSON fields `bound` and `artifacts`.
+- **sd-author can search code** (`Grep`, `Glob`, still read-only on code) and must check every claim about existing code before writing it.
+
+### Added
+
+- **Design context bound to FRs.** Decisions (`D1`), code facts (`CF-01`), event contracts (`EV-01`), caller-matrix rows (`CM-01`), known risks (`RK-01`), rollout steps (`RO-01`), open questions (`Q-01`) and related artifacts (`AR-01`) carry an `Affects` list. `sd-slice` hands a task every item whose `Affects` names one of its FRs or says `all`, plus any item a kept row references ("see D4"). A multi-line decision record comes whole. The executor treats bound items as binding and reports them in its self-check (`D4 honored: <evidence>`).
+- **`sd-lint --feature`**: `ready`, `blockers`, and `warnings` for context no executor will see (`UNANCHORED_DECISION`, `UNANCHORED_RISK`, `QUESTION_NO_DEFAULT`, `QUESTION_UNANCHORED`), contracts nobody tests (`EVENT_NO_IT_TC`, `CALLER_NO_FR`, `CALLER_NO_TC`), and broken references (`ARTIFACT_MISSING`, `DANGLING_FR`, `DANGLING_ANCHOR`, `NO_CODE_BASELINE`).
+- **`sd-baseline --feature [--write]`** records `repo@commit` for every repo the SD relies on. **`sd-facts-check --feature [--fetch]`** re-checks each §6.4 fact (`path`, `path#symbol` or `Class#member`) at that commit and on the base branch: `holds`, `false-at-baseline`, `stale-on-base`, `false-on-base`. `/sf:doctor` warns when a repo's base branch has moved past the baseline. `/sf:phase` checks the facts before seeding tasks.
+- **`/sf:design-review`** and the read-only **`sd-reviewer`** agent: one reviewer per repo answers a fixed checklist (`templates/design-review-checklist.md`: facts, ordering, replay, idempotency, entry points, version skew, null/unknown values, in-flight work, read paths) with `path:line` evidence, merged into `DESIGN-REVIEW.md`. `/sf:ingest` runs it before the gate per `ingest.designReview` (`auto` by default: only for SDs with facts, events, callers or rollout steps, or more than one repo). Projects add classes under `## Design Review` in `project-author.md`.
+- **`/sf:ingest --from-design <plan.md>`**: an approved plan is the input. sd-author maps its sections onto the SD (rules to FRs with a source line, principles to decisions, claims about code to facts, test table to §13.2, deploy order to §14, proposed answers to §15 defaults), and the plan is marked superseded after approval so only the SD stays alive.
+- **`drift-shipped --feature`**: for a shipped feature, the files each FR was built in that are gone from the base branch, commits since the ship that touched them, and §6.4 facts that no longer hold. `/sf:ingest --epic` runs it on the epic's shipped phases before designing the next one, and passes their SDs to sd-author as related artifacts.
+- **`rollout-order --feature`**: §14 steps in order and the repo order they imply; `/sf:phase` lists the MR/PR links in that order at ship.
+- Config: `ingest.designReview`, `models.sdReviewer` (seeded and back-filled by `/sf:init`; `/sf:doctor` validates `ingest.designReview`).
+
+### Upgrade
+
+- Existing SDs keep working; nothing is blocked that was not blocked before unless it has a §15 `Blocking` column. `/sf:doctor` will warn `sd-context` on SDs whose decisions have no `Affects`: add `Affects: FR-xxx` (or `all`) to each §6.3 decision so its executor sees it.
+- Not in this release: per-session active feature instead of the global `trace.json` / `STATE.md` mirror, an epic-level contract registry with `--depends-on`, and splitting human-only sections out of machine reads beyond the outline flag.
+
 ## [0.20.0] — 2026-11-18
 
 Found while closing a 5-phase epic (337 test cases): the runner counted a check that never ran as a PASS, a hung step held the run for 40 minutes, every row registered its own account by hand, and the results were copied into VERIFICATION.md and EPIC.md by hand.

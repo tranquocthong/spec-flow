@@ -43,6 +43,7 @@ If impact spans multiple nodes, or you're unsure, run the full steps below.
    - Never patch code without patching SD first — SD is always the source of truth.
    - Mark edited rows/sections `TODO:MANUAL-REVIEW` for non-trivial changes; clear once approved.
    - `fix`: update the FR row or §12.2 error code. `enhance`: add a new FR row (next `FR-xxx` ID) + corresponding §13.2 TC row.
+   - **Keep the anchors bound.** A new FR that a decision, risk, contract, caller row or rollout step applies to goes into that item's `Affects`; a new decision or risk gets its own `Affects`. A change that rests on a new claim about existing code gets a §6.4 `CF-` row. Then `sd-lint --feature <feature>`: no new `UNANCHORED_*` warning, `ready: true`.
 
    **Sync CHECKLIST.yaml after any §13.2 change:**
    - TCs removed → remove the corresponding suites from CHECKLIST.yaml.
