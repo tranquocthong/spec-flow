@@ -19,7 +19,8 @@ allowed-tools: Read, Write, Edit, Bash, Agent
 > **Multi-repo — one SRS/SD, code in sibling service repos.** Read `config.repos` from `.spec-flow/config.json`. When set, planning lives in THIS repo (the hub) but each task's code lives in a sibling repo; the SD labels every component/FR by service. Per task: `cd` into `config.repos[<service>]` to implement + test there, then `trace-link --repo <service> --files ...` so paths are stored repo-qualified. Always pass `--feature` to `verify-code` so an unrelated repo's red WIP can't fail this feature's gate. Absent `config.repos` → single-repo, nothing changes.
 
 ## Preconditions (hard gates)
-- SD approved (0 `TODO:MANUAL-REVIEW`) — **the primary human gate**. After it the agent runs every step itself; the user runs nothing.
+- SD approved (`sd-lint --feature <feature>` reports `ready: true`: 0 `TODO:MANUAL-REVIEW`, no open blocking §15 question, no open blocking `DESIGN-REVIEW.md` finding) — **the primary human gate**. After it the agent runs every step itself; the user runs nothing.
+- **Code baseline still holds** (only when the SD has §6.4 code facts): `sd-facts-check --feature <feature>`. A fact that was true when the SD was approved and is false now (`stale-on-base`) means the base branch moved under the design: show it to the user and route through `/sf:change` before building on it.
 - `CHECKLIST.yaml` exists (run `/sf:checklist` if not).
 
 Tasks need **not** be pre-seeded — Step 0 seeds them.
@@ -77,7 +78,7 @@ Deterministic per-FR complexity (1–10) — this is the **only** complexity sig
    ```
    node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs sd-slice --feature <feature> --task <id>
    ```
-   Paste `data.markdown` verbatim into the prompt: this task's FR / TC / error-code rows plus a line-numbered outline the executor uses to open any other section by range. Every executor starts cold, so one reading the whole SD per task was the largest repeated cost of a phase. `warnings` with `IDS_NOT_IN_SD` → the task names an FR/TC the SD does not have: fix the task text, or route through `/sf:change`, before spawning. A chore task gets the outline only, which is expected.
+   Paste `data.markdown` verbatim into the prompt: this task's FR / TC / error-code rows, **the design context bound to those FRs** (decisions, code facts, event contracts, caller-matrix rows, known risks, rollout steps, open-question defaults: every anchored item whose `Affects` names the task's FRs or `all`), a `Read before coding` list of related artifacts, and a line-numbered outline the executor uses to open any other section by range. `data.bound` lists the bound ids; do not trim them out of the prompt, they are the part an FR-by-FR executor otherwise never sees. Every executor starts cold, so one reading the whole SD per task was the largest repeated cost of a phase. `warnings` with `IDS_NOT_IN_SD` → the task names an FR/TC the SD does not have: fix the task text, or route through `/sf:change`, before spawning. A chore task gets the outline only, which is expected.
    **Known analogs:** from the second task on, also pass the `Analogs:` paths earlier executors reported (deduped, at most ~10), so the next one starts from them instead of re-surveying the codebase.
 
    **Executor reuse — opt-in (`config.phase.executorReuse`, default `false`).** Absent or `false` → one fresh executor per task, as above; skip this paragraph. When `true`, a fresh executor's first minutes of re-learning the codebase (measured on a 207-executor epic: about a quarter of each task's time) are skipped for **related** tasks.
@@ -245,6 +246,7 @@ Deterministic per-FR complexity (1–10) — this is the **only** complexity sig
    This gate never invents a reason to run or to skip itself: `off`, and `ask` without an explicit yes, are the silent paths, and `verify-code` / regression remain the hard gates either way.
 
 4. **Ship** — **HARD GUARD (G3): do NOT ship unless `VERIFICATION.md` reads `status: passed`** (or `verified-adhoc` for an out-of-loop live verify). `failed` or missing → STOP, go back to the regression sweep. Once passed: stage, then invoke the bundled **commit** skill in `push` mode (`skills/commit`) — it writes the conventional-commit message, commits on the current `feat/<feature>` branch (it refuses to commit on the base branch when `branching.mode != off`), pushes, and surfaces the MR/PR link. Report the link.
+   - **Merge order (multi-repo):** `node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs rollout-order --feature <feature>`. When `repos` is non-empty, list the MR/PR links in that order and say it: "merge in this order: <repo> → <repo> → ...", with each step's flag and post-deploy check. A consumer merged after its producer, or a user built before the shared artifact is published, breaks the build or drops events.
    - **Tag the ship (G2):** `git tag -a <feature>-v<n> -m "<feature> shipped"` then `git push --tags` — a durable, greppable record that this SD reached a verified ship. Skip only if `branching.mode: off`.
    - **Multi-repo:** run the commit skill once per repo with staged changes (`cd` into each) → one PR per service; tag each. Report all links together.
    - **Record the ship, then name any leftover worktree.** `node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs state-update --feature <feature> --shipped --ref <tag-or-PR>`. If the result's `warnings` carry `WORKTREE CLEANUP` (this session, or a `config.repos` root, runs in a linked `git worktree`), **end your report with that reminder verbatim**: path, size, and the `git worktree remove` command. A worktree is a full checkout and nothing removes it on its own, so they pile up until the disk is full. **Do not remove it yourself**: the PR is not merged yet, so the user may still need it for review fixes, and it cannot be removed from inside itself. Tell the user to run the command from the main worktree once the PR is merged, then delete the merged branch.
@@ -256,5 +258,5 @@ parse-prd (3-phase) → route --sd → wave-plan → [task-next | parallel batch
   → sd-slice --task <id> → hybrid-executor (TDD RED; with executorReuse on, related tasks go to the same executor via SendMessage) → task-set-status(review) + trace-link + trace-build
   → verify-code --task <id> → run-checklist smoke (deferrable) → task-set-status(done) → state-update
   → verify-code (full suite, once) → run-checklist regression → verify-collect → VERIFICATION.md
-  → [optional gate] review-scope → code-review sub-agent → review-collect → CODE-REVIEW.md → ship
+  → [optional gate] review-scope → code-review sub-agent → review-collect → CODE-REVIEW.md → ship (MR links in rollout-order)
 ```

@@ -624,3 +624,33 @@ test('update-task without --append still replaces notes', async () => {
     assert.equal(n, 'NEW', 'without --append the replace semantics stay');
   } finally { process.chdir(prev); }
 });
+
+// ---------------------------------------------------------------------------
+// (j2) 1.0.0: an open §15 question marked Blocking also keeps the gate closed.
+// ---------------------------------------------------------------------------
+
+test('(j2) parse-prd on an SD with an open blocking question: SD_NOT_APPROVED names the question', async () => {
+  const tmpDir = makeTmpDir();
+  const _paths = makePaths(tmpDir);
+  const _configFile = makeConfigFile(tmpDir, 'native');
+
+  const inputFile = path.join(tmpDir, 'SD.md');
+  fs.writeFileSync(inputFile, [
+    '# Solution Design: Feature', '',
+    '## 15. Open Questions', '',
+    '| ID | Question | Status | Default | Blocking | Affects | Decision |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| Q-01 | Who can override? | Open | — | yes | FR-001 | — |', '',
+  ].join('\n'), 'utf8');
+
+  const captured = [];
+  const result = await runCli(
+    ['parse-prd', '--input', inputFile, '--tag', 'feat-x'],
+    { _configFile, _paths, _inject: { _env: { CLAUDECODE: '1' }, _stdout: (s) => captured.push(s) } }
+  );
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.stderr, /SD_NOT_APPROVED/);
+  assert.match(result.stderr, /BLOCKING_QUESTION: Q-01/);
+  assert.equal(captured.length, 0);
+});
