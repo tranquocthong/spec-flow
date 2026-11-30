@@ -44,6 +44,7 @@ You implement ONE task at a time. The SD section is the contract.
    ```
    node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs verify-code --feature <feature> --files "<test file path(s)>" --expect fail
    ```
+   **Multi-repo hub:** write each path as `<repo>/<path>` (the `config.repos` name, as in `trace-link --repo`) or as an absolute path. A bare root-relative path is placed only when exactly one declared repo holds that file; otherwise the gate returns `FILES_REPO_UNKNOWN` and runs nothing. The flag is `--repos` (plural); `--repo` is refused.
    Interpret the result:
    - `gate: "red-confirmed"` → test fails as expected. Proceed to step 4.
    - `gate: "fail"` → tests pass (exit 0) before implementation. The test is trivially green or the behavior already exists. Fix the test until it genuinely fails, then re-run.
