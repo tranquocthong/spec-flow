@@ -219,7 +219,7 @@ graph TB
 
 ### 6.4 Code Baseline & Facts
 
-{/* Mọi dữ kiện về code HIỆN CÓ mà thiết kế dựa vào (topic đang phát, envelope, cột có sẵn, entry point đang tồn tại) ghi ở đây, mỗi dòng một dữ kiện kiểm được. `sd-facts-check` kiểm từng dòng tại commit baseline và trên nhánh base; `/sf:doctor` cảnh báo khi nhánh base đã đi xa hơn baseline. Ref: `path/to/File.ext#symbol`, `path/to/file`, hoặc `ClassName#member`. Bảng baseline do `sd-baseline --write` ghi, không gõ tay. Feature không dựa vào code có sẵn → xoá sub-section này. */}
+{/* Mọi dữ kiện về code HIỆN CÓ mà thiết kế dựa vào (topic đang phát, envelope, cột có sẵn, entry point đang tồn tại) ghi ở đây, mỗi dòng một dữ kiện kiểm được. `sd-facts-check` kiểm từng dòng tại commit baseline và trên nhánh base; `/sf:doctor` cảnh báo khi nhánh base đã đi xa hơn baseline. Ref: `path/to/File.ext#symbol`, `path/to/file`, `ClassName#member`, hoặc một đoạn text (`event.v1`). Thêm `!` ở đầu cho dữ kiện PHỦ ĐỊNH, tức thứ phải KHÔNG có trong code: `!event.v1` (không ai phát lên topic này), `!path/Applier.java#outbox.save` (applier không còn ghi outbox). Có thể ghi repo ngay trong Ref: `!party-ms:event.v1`. File `.md` và `.spec-flow/` không bao giờ được tính là bằng chứng. Bảng baseline do `sd-baseline --write` ghi, không gõ tay. Feature không dựa vào code có sẵn → xoá sub-section này. */}
 
 | Repo        | Commit       | Ref          | Fetched    |
 |-------------|--------------|--------------|------------|
@@ -229,6 +229,7 @@ graph TB
 |-------|-----------|--------------------------------------------------------|---------------------------------------------------|---------|
 | CF-01 | service-a | `src/main/java/.../EventProperties.java#topicPrefix`   | Topic = prefix + eventType, payload không envelope | FR-003  |
 | CF-02 | service-b | `ReadModelRepository#findSummary`                      | SELECT liệt kê cột tay — cột mới phải thêm vào đây | FR-006  |
+| CF-03 | service-a | `!status.event.v1`                                     | Chưa service nào phát lên topic v1                 | FR-003  |
 
 ---
 

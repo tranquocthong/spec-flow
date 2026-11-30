@@ -195,6 +195,8 @@ Everything policy-shaped lives as data in `.spec-flow/config.json`, seeded by `/
 
 **SD detail.** `sd.detail` is `"lean"` (the default) or `"full"`. A lean SD keeps what the engine, the executor and the reviewer read and leaves out the sections written only for a human reader: §2 Background, §3.1 Goals, the §6.1 diagram, revision history, the glossary, and long decision records (about 20% of an SD, measured on 292 shipped ones). Use `"full"`, or `/sf:ingest --full` for one feature, when the SD is also a document a leader or another team reads. `/sf:resync` and `/sf:change` keep the level an SD was written at; an SD written before this setting existed counts as full.
 
+**Active feature.** In a git repo the active feature comes from the branch (`branching.templates.sd`, `feat/{feature}` by default), then from this worktree's pointer inside `.git` (written by `trace-build` and `state-update`). The global `.spec-flow/trace.json` and `STATE.md` mirror is no longer written there, so parallel sessions on their own branches or worktrees never re-point each other; `/sf:doctor` asks you to delete a leftover mirror. Outside git the mirror is kept. `state.globalMirror: true` brings the old behavior back.
+
 **Design review.** `ingest.designReview` is `"auto"` (the default), `"always"` or `"off"`. Before the approval gate, `/sf:ingest` runs `/sf:design-review`: one read-only `sd-reviewer` per repo answers a fixed checklist (`templates/design-review-checklist.md`: facts, ordering, replay, idempotency, entry points, version skew, null/unknown values, in-flight work, read paths) with `path:line` evidence and writes `DESIGN-REVIEW.md`. `"auto"` runs it only when the SD has code facts, event contracts, caller-matrix rows or rollout steps, or spans more than one repo. Add project-specific classes under `## Design Review` in `project-author.md`. `models.sdReviewer` picks the reviewer's model.
 
 **Phase.** Options for `/sf:phase`, all under `phase`:
@@ -239,7 +241,7 @@ The release workflow runs the Node and Python suites on Node 18 and 22, builds a
 
 Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 
-`bin/flow-tools.cjs` is the deterministic workflow engine, 46 subcommands. `bin/task-master` is the task engine with AI-shaped operations (`parse-prd`, `expand`, `update`, `research`) that are fulfilled by the host session.
+`bin/flow-tools.cjs` is the deterministic workflow engine, 51 subcommands. `bin/task-master` is the task engine with AI-shaped operations (`parse-prd`, `expand`, `update`, `research`) that are fulfilled by the host session.
 
 <details><summary><code>flow-tools.cjs</code> subcommands</summary>
 
@@ -261,9 +263,12 @@ Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 | | `trace-impact --ids / --keywords / --changeset` | impacted FR, TC, error, task and file nodes |
 | | `trace-repos --feature [--set]` | declare or read the repo subset a feature targets |
 | | `drift-check --feature` | error codes in code versus SD section 12.2, `spec-not-evidenced` and `impl-not-specced` |
-| | `drift-shipped --feature [--ref]` | for a shipped feature: files each FR was built in that are gone from the base branch, commits since the ship that touched them, and §6.4 facts that no longer hold |
+| | `drift-shipped --feature [--ref] [--since]` | for a shipped feature: files each FR was built in that are gone from the base branch, §6.4 facts that no longer hold, and `review[]`: FRs whose files changed after shipping, with the commits. Without a ship record it measures from the first commit after the last trace-link and warns `NO_SHIP_RECORD` |
+| | `trace-repos --feature [--set] [--uses "consumer:provider,..."] [--publish "provider=<cmd>"]` | declare the repos of a feature, which repo uses which (a shared SDK), and the provider's publish command |
+| | `repo-plan --feature` | repo order and waves (providers first), tasks per repo, publish steps, consumer tasks held back; `wave-plan` applies the same hold (`repoBlocked`) |
+| | `repo-publish --feature --repo [--version]` | record that a provider's artifact is published, releasing its consumers' tasks |
 | SD context | `sd-lint --feature [--sd]` | the approval gate: `ready`, `blockers` (TODO markers, blocking open questions, open blocking design-review findings) and `warnings` (decisions/risks bound to no FR, questions with no Default, events with no `it` TC, entry points with no FR, missing artifacts, dangling ids) |
-| | `sd-facts-check --feature [--fetch]` | every §6.4 code fact checked at the repo's baseline commit and on the base branch: `holds`, `false-at-baseline`, `stale-on-base`, `false-on-base` |
+| | `sd-facts-check --feature [--fetch]` | every §6.4 code fact checked at the repo's baseline commit and on the base branch: `holds`, `false-at-baseline`, `stale-on-base`, `false-on-base`; a `!` ref is a negative fact (must be absent); `.md` files and `.spec-flow/` never count as evidence |
 | | `sd-baseline --feature [--ref] [--write]` | the commit each repo the SD relies on is at; `--write` records it in §6.4 |
 | | `rollout-order --feature` | §14 steps in order and the repo merge / deploy order they imply |
 | Verify | `verify-collect --results` | runner output into `VERIFICATION.md` truths, `notVerified` holds status at `incomplete`; when the result carries `tests` rows it also writes a `## Summary` with per-suite (and, if rows carry an `evidence` label, per-evidence) counts |
@@ -280,6 +285,8 @@ Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 | Records | `bug-new` / `bug-list` | bug records in `.spec-flow/bugs/` |
 | | `backlog-new --title --priority high\|medium\|low` / `backlog-list [--status] [--epic] [--feature]` / `backlog-set --id [--priority] [--status]` | deferred-work records in `.spec-flow/backlog/`, listed in priority order; priority is required on create; hand-written files without the record marker are still listed (`legacy`, priority `unset`) and never rewritten by a list |
 | | `epic-new --name [--subs]` / `epic-attach --epic --feature` / `epic-list` / `epic-show --epic` | epic workspaces: `.spec-flow/epics/<slug>/` with `EPIC.md` plus `srs/ decisions/ state/ assets/` for cross-phase docs; a feature joins one epic (`specs/<feature>/EPIC` points back); progress is computed from each sub-feature's tasks and ship record; single-file epics still read, never auto-migrated |
+| | `epic-attach --depends-on "p1,p2"` / `epic-depends --epic --feature --on` | the phases this one builds on; `epic-show` lists `blocked` phases (a dependency has not shipped) and each phase's `provides` / `consumes` contracts |
+| | `epic-contract --epic --id C-01 --provider --consumers [--frs] [--desc] [--remove]` / `epic-contracts --epic [--feature] [--check]` | contracts between phases; `--check` runs drift-shipped on each provider and grades every contract `pending`, `broken`, `at-risk`, `unverified` or `holds` |
 | | `epic-close --epic [--dry-run]` | close an epic once every sub-feature's `VERIFICATION.md` passes the ship gate (`passed` or `verified-adhoc`); lists every blocker at once and writes nothing if any; otherwise writes a `## Close-out` table to `EPIC.md` (counts from the verify-collect summary or record, else `run/last-result.json`; hand-written records are listed as not counted) and sets `status: closed`; re-runnable |
 | | `branch-ensure --kind sd\|bug\|change` | create or switch the work branch from config templates, no-op off base |
 | Tasks | `task-add`, `task-get`, `task-list`, `task-next`, `task-set-status`, `task-update` | CRUD on `.taskmaster/tasks/tasks.json` per tag |

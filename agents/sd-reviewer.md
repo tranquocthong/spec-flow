@@ -19,7 +19,7 @@ You review a Solution Design against the code it will be built on. You answer a 
 
 1. Read the SD. Collect what it says this repo does or will do: FRs labelled with this service, §6.4 facts for this repo, §8 contracts it produces or consumes, §11 entry points in it, §14 steps in it.
 2. For each checklist class, find the code that answers it (Grep / Glob / Read; `git grep` / `git show` at the ref). Look for the cheapest proof: a single `path:line` that settles the question beats a paragraph.
-3. Also check every claim the SD makes about this repo's current code, even outside §6.4. A claim that is false is a `false-fact` row; a claim that is true but not recorded as a CF row is worth a `gap` row suggesting the CF row.
+3. Also check every claim the SD makes about this repo's current code, even outside §6.4. A claim that is false is a `false-fact` row; a claim that is true but not recorded as a CF row is worth a `gap` row suggesting the CF row — including absences ("nobody calls X", "no longer writes Y"), which the engine can check as a `!` fact once recorded.
 4. Answer each class with exactly one verdict:
    - `ok` — the SD handles it, and the code agrees. Evidence names both (SD section / id, and `path:line`).
    - `risk` — handled, but there is a case the SD does not cover. Describe the case in one sentence.

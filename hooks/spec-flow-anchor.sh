@@ -14,7 +14,7 @@
 CONFIG_FILE=".spec-flow/config.json"
 STATE_FILE=".spec-flow/STATE.md"
 # not a spec-flow project at all → nothing to do
-[ -f "$CONFIG_FILE" ] || [ -f "$STATE_FILE" ] || exit 0
+[ -f "$CONFIG_FILE" ] || [ -f "$STATE_FILE" ] || [ -d ".spec-flow/specs" ] || exit 0
 
 input="$(cat)"   # UserPromptSubmit passes the prompt (JSON) on stdin
 
@@ -32,6 +32,39 @@ fi
 
 # (2) Re-anchor position from STATE.md — only when the prompt clearly references the flow.
 echo "$input" | grep -qiE '/sf:|spec-flow|sf flow|srs|solution design' || exit 0
+# Which feature: this session's branch (branching.templates.sd, default feat/{feature}),
+# else this worktree's pointer inside .git, else the legacy global mirror. Several
+# sessions share one repo; the global mirror alone re-anchored them onto each other.
+slug=""
+branch="$(git branch --show-current 2>/dev/null)"
+if [ -n "$branch" ]; then
+  tpl="$(grep -m1 '"sd"[[:space:]]*:' "$CONFIG_FILE" 2>/dev/null | sed -n 's/.*"sd"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  case "$tpl" in *"{feature}"*) ;; *) tpl="feat/{feature}" ;; esac
+  pre="${tpl%%\{feature\}*}"; suf="${tpl#*\{feature\}}"
+  case "$branch" in
+    "$pre"*"$suf") cand="${branch#"$pre"}"; cand="${cand%"$suf"}"
+      [ -n "$cand" ] && [ -d ".spec-flow/specs/$cand" ] && slug="$cand" ;;
+  esac
+fi
+if [ -z "$slug" ]; then
+  ptr="$(git rev-parse --git-path spec-flow-active 2>/dev/null)"
+  if [ -n "$ptr" ] && [ -f "$ptr" ]; then
+    cand="$(sed -n 's/.*"feature"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ptr" | head -1)"
+    [ -n "$cand" ] && [ -d ".spec-flow/specs/$cand" ] && slug="$cand"
+  fi
+fi
+src="$STATE_FILE"
+if [ -n "$slug" ] && [ -f ".spec-flow/specs/$slug/STATE.md" ]; then src=".spec-flow/specs/$slug/STATE.md"; fi
+if [ -f "$src" ]; then
+  feature="$(grep -m1 '^- Feature:' "$src" 2>/dev/null | sed 's/^- //')"
+  progress="$(grep -m1 '^- Progress:' "$src" 2>/dev/null | sed 's/^- //')"
+  nextstep="$(awk '/^## Next Step/{f=1;next} f&&/^- /{sub(/^- /,"");print;exit}' "$src" 2>/dev/null)"
+  echo "[spec-flow] re-anchor (from ${src}):"
+  echo "  ${feature} · ${progress}"
+  echo "  NEXT: ${nextstep}"
+  echo "  Gates: SD-first · CHECKLIST before build · manual-test before done · regression before ship."
+fi
+exit 0
 if [ -f "$STATE_FILE" ]; then
   feature="$(grep -m1 '^- Feature:' "$STATE_FILE" 2>/dev/null | sed 's/^- //')"
   progress="$(grep -m1 '^- Progress:' "$STATE_FILE" 2>/dev/null | sed 's/^- //')"
