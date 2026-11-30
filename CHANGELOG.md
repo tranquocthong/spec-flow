@@ -2,6 +2,18 @@
 
 All notable changes to spec-flow. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions are git tags on `main`.
 
+## [1.1.3] — 2026-11-30
+
+Reported on a phase across five declared repos: every task close ran the full suite in all five worktrees.
+
+### Fixed
+
+- **`verify-code --task` ran the full suite in every declared repo the task did not touch.** Test scoping applied only in the repo holding the task's files; each other repo in `trace.json.repos` fell back to its whole `testCommand`. Following `/sf:phase` as written (`--feature --task`, no `--repos`) therefore cost one full suite per extra repo per task. Those repos now report `tests: skipped` and are listed in `testsSkippedRepos`; their static checks still run, and the full suite still runs at close-out (no `--task` / `--files`).
+- **Wrong scope arguments fell back to "every repo" without a word.** `--repos ""` (an empty shell variable, as in a zsh loop that did not split the list) and a name not in `config.repos` are now errors (`EMPTY_REPOS`, `REPO_NOT_CONFIGURED`, as `branch-ensure` already did), and nothing runs. `--repos` also splits on spaces. `--repo` (singular) is refused with a hint; any other unknown flag warns `UNKNOWN_FLAG`.
+- **`--files` paths without the `<repo>/` prefix fit no repo** and fell back to the full suite everywhere. Such a path now goes to the single repo named by `--repos`, to the repo under an absolute path, or to the one declared repo where the file exists; otherwise `FILES_REPO_UNKNOWN`, and nothing runs.
+
+Not changed: `forbiddenPatterns` scans the whole `scanPath`, so pre-existing hits (six `.block()` on main in the report) fail every task. That is by design. For rules that should bite only on new code, use `config.verify.rules` (diff-scoped by default).
+
 ## [1.1.2] — 2026-11-30
 
 ### Fixed
