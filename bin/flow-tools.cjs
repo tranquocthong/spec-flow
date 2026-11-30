@@ -16,13 +16,14 @@
  *           epic-new, epic-attach, epic-list, epic-show, epic-close, bug-new, bug-list, branch-ensure,
  *           backlog-new, backlog-list, backlog-set,
  *           sd-lint, sd-facts-check, sd-baseline, rollout-order, drift-shipped,
+ *           repo-plan, repo-publish, epic-depends, epic-contract, epic-contracts,
  *           learn, doctor, status-report
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const {
-  STATE_DIR, PATHS, PLUGIN_ROOT, STATE_FILE, SKIP_SCAN_DIRS, SD_COLS, ok, err, parseArgs, readJsonSafe, traceFileFor, readTrace, hydrateTrace, resolveActiveFeature, stateFileFor, stateFeatureOf, shipFileFor, worktreeInfo, ensureDir, slugify, pad3, readTmTasks, fileLinksPathFor, resolveRepos, parseReposArg, langPack, kwRe, cleanHeading, parseHeadings, bodyOf, classifyHeading, findHeading, findTableByHeader, parseFirstTable, parseAllTables, splitRow, resolveCols, tableShapeWarnings, parseUserStories, trimOrNull, extractBulletsAfter, inferDesignType, parseSrs, parseProseBullets, TODO, countSdTodos, mdCell, moscowFor, genSd, SD_DETAILS, sdDetailOf, readSdTables, scoreComplexity, routeFor, tcIdsForReq, resolveTemplate
+  STATE_DIR, PATHS, PLUGIN_ROOT, STATE_FILE, SKIP_SCAN_DIRS, SD_COLS, ok, err, parseArgs, readJsonSafe, traceFileFor, readTrace, hydrateTrace, resolveActiveFeature, writeActivePointer, globalMirrorEnabled, stateFileFor, stateFeatureOf, shipFileFor, worktreeInfo, ensureDir, slugify, pad3, readTmTasks, fileLinksPathFor, resolveRepos, parseReposArg, langPack, kwRe, cleanHeading, parseHeadings, bodyOf, classifyHeading, findHeading, findTableByHeader, parseFirstTable, parseAllTables, splitRow, resolveCols, tableShapeWarnings, parseUserStories, trimOrNull, extractBulletsAfter, inferDesignType, parseSrs, parseProseBullets, TODO, countSdTodos, mdCell, moscowFor, genSd, SD_DETAILS, sdDetailOf, readSdTables, scoreComplexity, routeFor, tcIdsForReq, resolveTemplate
 } = require('../lib/core.cjs');
 const maintenance = require('../lib/maintenance.cjs');
 const backlog = require('../lib/backlog.cjs');
@@ -38,6 +39,8 @@ const review = require('../lib/review.cjs');
 const taskCli = require('../lib/task-cli.cjs');
 const sdSlice = require('../lib/sd-slice.cjs');
 const sdGates = require('../lib/sd-gates.cjs');
+const repoPlan = require('../lib/repo-plan.cjs');
+const epicContracts = require('../lib/epic-contracts.cjs');
 
 // =====================================================================
 //  COMMANDS (workflow). Static commands live in lib/maintenance.cjs; the
@@ -167,6 +170,8 @@ const commands = {
   ...review,
   ...taskCli,
   ...sdGates.commands,
+  ...repoPlan.commands,
+  ...epicContracts.commands,
   'srs-snapshot'(args) {
     const src = args.srs;
     if (!src) return err('MISSING_ARG: --srs <path>');
@@ -1025,25 +1030,32 @@ const commands = {
     // re-anchor hook (which reads the mirror) silently re-anchored a parallel
     // session onto the wrong feature. Now `state-update --feature A` regenerates
     // A's view from A's durable trace at any time.
+    // 1.1.0: in a git repo STATE.md is written per feature only, and this
+    // worktree's active pointer is updated; the global mirror is written only
+    // outside git or with config.state.globalMirror: true (see trace-build).
+    const mirrorOn = globalMirrorEnabled();
     let prevMirrorFeature = null;
-    try { prevMirrorFeature = stateFeatureOf(fs.readFileSync(STATE_FILE, 'utf8')); } catch {}
-    const switchedFrom = (prevMirrorFeature && prevMirrorFeature !== featureName) ? prevMirrorFeature : null;
-    // Same singleton-mirror gap as trace-build's switchedFrom: a bare field with no
-    // severity is easy for a caller to never read. Promote it to a real warning when
-    // the prior feature has no ship record — the case where it may still be open and
-    // this switch is exactly where its position gets hard to find again.
+    if (mirrorOn) { try { prevMirrorFeature = stateFeatureOf(fs.readFileSync(STATE_FILE, 'utf8')); } catch {} }
+    let switchedFrom = (prevMirrorFeature && prevMirrorFeature !== featureName) ? prevMirrorFeature : null;
     const stateWarnings = [];
-    if (switchedFrom && !fs.existsSync(shipFileFor(switchedFrom))) {
-      stateWarnings.push(`ACTIVE FEATURE SWITCHED: the global .spec-flow/STATE.md mirror moved from "${switchedFrom}" to "${featureName}", and "${switchedFrom}" has no ship record — if it is still in-progress, its position is no longer reflected by the global mirror. Its durable state survives at .spec-flow/specs/${switchedFrom}/STATE.md; re-run \`state-update --feature ${switchedFrom}\` before resuming that feature.`);
-    }
     const perFeatureState = featureName !== 'unknown' ? stateFileFor(featureName) : null;
+    let pointer = null;
     try {
       if (perFeatureState) {
         ensureDir(path.join(PATHS.specs, featureName));
         fs.writeFileSync(perFeatureState, stateContent); // durable per-feature source of truth
       }
-      fs.writeFileSync(STATE_FILE, stateContent);        // active-feature mirror
+      if (mirrorOn) fs.writeFileSync(STATE_FILE, stateContent); // legacy active-feature mirror
+      if (perFeatureState) pointer = writeActivePointer(featureName);
+      if (!mirrorOn && pointer && pointer.previous && pointer.previous !== featureName) switchedFrom = pointer.previous;
     } catch (e) { return err(`WRITE_FAILED: ${e.message}`); }
+    // A switch away from a feature with no ship record — the case where it may
+    // still be open — is a warning, not an inert field.
+    if (switchedFrom && !fs.existsSync(shipFileFor(switchedFrom))) {
+      stateWarnings.push(mirrorOn
+        ? `ACTIVE FEATURE SWITCHED: the global .spec-flow/STATE.md mirror moved from "${switchedFrom}" to "${featureName}", and "${switchedFrom}" has no ship record — if it is still in-progress, its position is no longer reflected by the global mirror. Its durable state survives at .spec-flow/specs/${switchedFrom}/STATE.md; re-run \`state-update --feature ${switchedFrom}\` before resuming that feature.`
+        : `ACTIVE FEATURE SWITCHED (this worktree): bare commands here now resolve to "${featureName}" instead of "${switchedFrom}", which has no ship record. Other worktrees and feature branches are unaffected. Resume "${switchedFrom}" on its feature branch, or pass --feature ${switchedFrom}.`);
+    }
 
     // Epic field — only when feature has a reverse-link file (FR-023)
     let epicField = {};
@@ -1074,7 +1086,7 @@ const commands = {
     // linked worktree gets named — each one is a full checkout that nothing else removes.
     const wtField = args.shipped ? { worktrees: collectWorktrees() } : {};
     if (args.shipped && wtField.worktrees.length) stateWarnings.push(worktreeReminder(wtField.worktrees));
-    return ok({ state: STATE_FILE, perFeatureState, switchedFrom, shipped: shipped ? { shippedAt: shipped.shippedAt, ref: shipped.ref } : null, lines: lineCount, nextStep, warnings: stateWarnings, ...wtField, ...epicField });
+    return ok({ state: mirrorOn ? STATE_FILE : perFeatureState, perFeatureState, activePointer: pointer ? pointer.path : null, switchedFrom, shipped: shipped ? { shippedAt: shipped.shippedAt, ref: shipped.ref } : null, lines: lineCount, nextStep, warnings: stateWarnings, ...wtField, ...epicField });
   },
 
   // -----------------------------------------------------------------------
@@ -1205,6 +1217,9 @@ const commands = {
 
     let doneCount = 0, inProgressCount = 0, pendingCount = 0;
     const readyAll = [];
+    // Repo order (trace-repos --uses): a consumer repo's task waits for its
+    // provider's tasks and published artifact, whatever its task dependencies say.
+    const repoBlocked = repoPlan.blockedTasks(feature, tasks);
     for (const t of tasks) {
       const s = norm(t.status);
       if (s === 'done') { doneCount++; continue; }
@@ -1212,7 +1227,7 @@ const commands = {
       if (s === 'pending' || s === 'todo' || s === '') {
         pendingCount++;
         const deps = (t.dependencies || []).map(String);
-        if (deps.every((d) => doneIds.has(d))) {
+        if (deps.every((d) => doneIds.has(d)) && !repoBlocked.has(String(t.id))) {
           readyAll.push({ id: t.id, title: t.title || '', deps });
         }
       }
@@ -1229,6 +1244,7 @@ const commands = {
       doneCount,
       total: tasks.length,
       max,
+      repoBlocked: [...repoBlocked.entries()].map(([id, b]) => ({ id, ...b })),
     });
   },
 
@@ -2300,9 +2316,10 @@ const commands = {
     let branch = null;
     try { branch = execSync('git branch --show-current', { stdio: 'pipe', timeout: 3000 }).toString().trim(); } catch {}
 
-    // Feature — from arg, else the active-feature mirror's hint.
+    // Feature — from arg, else branch / worktree pointer / legacy mirror.
     const globalTrace = readJsonSafe(PATHS.trace, null);
-    let featureName = args.feature || (globalTrace && globalTrace.feature) || null;
+    const activeRes = resolveActiveFeature(args.feature);
+    let featureName = activeRes.feature || null;
     // Fallback: an SD on disk with no trace.json yet (ingest interrupted before
     // trace-build) — detect the feature from specs/ so /sf:status can still resume it.
     if (!featureName && fs.existsSync(PATHS.specs)) {
@@ -2313,7 +2330,7 @@ const commands = {
     }
     // Read THE FEATURE's durable trace — the global mirror may reflect a different
     // last-built feature, so resolve per-feature once featureName is known.
-    const trace = readTrace(featureName) || globalTrace;
+    const trace = readTrace(featureName) || (globalTrace && (!featureName || globalTrace.feature === featureName) ? globalTrace : null);
 
     // SD info
     const sdPath = featureName ? path.join(PATHS.specs, featureName, 'SD.md') : null;
@@ -2573,7 +2590,7 @@ const commands = {
       project,
       branch,
       feature: featureName,
-      featureSource: args.feature ? 'explicit' : (globalTrace && globalTrace.feature === featureName ? 'mirror' : (featureName ? 'specs-scan' : 'none')),
+      featureSource: activeRes.feature && activeRes.feature === featureName ? activeRes.source : (featureName ? 'specs-scan' : 'none'),
       sd: sdExists ? { path: sdPath, todos: sdTodos } : null,
       trace: trace ? { fr: frCount, tc: tcCount, nfr: nfrCount, links } : null,
       checkpoint,
@@ -2713,6 +2730,25 @@ const commands = {
     return ok({ checked: true, clean: problems.length === 0, problems });
   },
 };
+
+// epic-attach --depends-on / epic-show dependencies + contracts (lib/epic-contracts.cjs).
+{
+  const attach = commands['epic-attach'];
+  commands['epic-attach'] = (args) => {
+    const r = attach(args);
+    const on = args['depends-on'];
+    if (!r.ok || on == null || on === true) return r;
+    const d = epicContracts.setDepends(args.epic, args.feature, on);
+    return d.ok ? ok({ ...r.data, dependsOn: d.data.dependsOn }) : d;
+  };
+  const show = commands['epic-show'];
+  commands['epic-show'] = (args) => {
+    const r = show(args);
+    if (!r.ok) return r;
+    const subs = epicContracts.annotateSubs(args.epic, r.data.subs || []);
+    return ok({ ...r.data, subs, blocked: subs.filter((s) => s.blockedBy.length).map((s) => ({ feature: s.feature, blockedBy: s.blockedBy })), contracts: epicContracts.load(args.epic).contracts });
+  };
+}
 
 function main() {
   const [, , cmd, ...rest] = process.argv;

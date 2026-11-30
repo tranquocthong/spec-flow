@@ -2,6 +2,21 @@
 
 All notable changes to spec-flow. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions are git tags on `main`.
 
+## [1.1.0] — 2026-11-30
+
+Field feedback on 1.0.0 from the same five-repo epic, and the two proposals 1.0.0 had only half done (#7 repo order, #8 contracts between phases).
+
+### Fixed
+
+- **`sd-facts-check` could only prove that something exists.** The facts that broke the plan were absences: no service publishes to `event.v1`, the applier no longer writes the outbox, the wallet flow does not call PartyClient. A leading `!` on a §6.4 ref makes it a negative fact that holds while the target is absent (`!event.v1`, `!src/.../Applier.java#outbox.save`, `!party-ms:event.v1` with the repo inline). Matches in `.md` files and under `.spec-flow/` no longer count as evidence either way, a dotted text (`event.v1`) is no longer mistaken for a file path, and a dotted symbol is searched whole instead of by its last segment.
+- **`drift-shipped` was silent when a feature had no ship record.** `touched` stayed empty, so code removed inside a file that still exists (the outbox write of an earlier phase) was invisible. It now measures from the first commit after the feature's last trace-link (or `--since <commit>`), says so (`NO_SHIP_RECORD`, or `NO_SHIP_ANCHOR` when nothing can be inferred), and lists every FR whose files changed after shipping in `review[]`, with the commits.
+- **Parallel sessions re-pointed each other through the global mirror.** In a git repo the active feature now comes from the branch (`feat/{feature}`), then from a per-worktree pointer inside `.git`; `trace-build` and `state-update` no longer write `.spec-flow/trace.json` / `STATE.md` there, and the re-anchor hook reads the feature's own `STATE.md`. Outside git the mirror is kept; `state.globalMirror: true` restores it. `/sf:doctor` warns about a leftover mirror and how to remove it. `status-report` no longer falls back to another feature's mirrored trace.
+
+### Added
+
+- **Repo order inside a feature (#7).** `trace-repos --uses "wallet-ms:payment-sdk"` and `--publish "payment-sdk=<command>"` declare which repo provides an artifact to which; `repo-plan` returns the order, the waves, each repo's tasks and the publish steps; `wave-plan` holds a consumer's tasks (`repoBlocked`) until the provider's tasks are done and `repo-publish` has recorded the artifact. `rollout-order` returns `mergeOrder` (providers first, §14 as tiebreak), which `/sf:phase` uses for the MR list. The declarations survive `trace-build`.
+- **Contracts between epic phases (#8).** `epic-attach --depends-on` / `epic-depends`, `epic-contract` and `epic-contracts --check` (stored in `epics/<slug>/contracts.json`). `--check` runs `drift-shipped` on each provider and grades every contract `pending`, `broken`, `at-risk`, `unverified` or `holds`. `epic-show` lists `blocked` phases and each phase's `provides` / `consumes`. `/sf:ingest --epic` records them and checks them before designing; `/sf:phase` refuses to start a blocked phase or one that consumes a broken contract.
+
 ## [1.0.0] — 2026-11-29
 
 Found while turning a five-repo, event-driven plan into an SD: an executor implements one task from its FR rows, and everything else the SD knew reached it only by accident. In the nine SDs this repo shipped with spec-flow, 54 of 60 architecture decisions named no FR and were referenced by no FR row, so `sd-slice` handed them to no executor. The plan itself was built on a topic and an envelope that did not exist on main, and it took three hand-run audit agents to find that out.

@@ -4772,7 +4772,7 @@ test('init-project --no-commit-docs: keeps the single .spec-flow/ rule, no mirro
   assert.ok(!gi.includes('trace.json'));
 }));
 
-test('doctor state-mirror-tracked: warns when the mirrors are tracked, names the fix, goes ok after it', isolatedGit(() => {
+test('doctor state-mirror-tracked: in git the mirrors are legacy — warns, names the fix (delete + untrack), goes ok after it', isolatedGit(() => {
   const root = tmpProject();
   const dir = makeGitRepo(root, 'proj');
   fs.mkdirSync(path.join(dir, '.spec-flow'), { recursive: true });
@@ -4785,11 +4785,13 @@ test('doctor state-mirror-tracked: warns when the mirrors are tracked, names the
   let c = mirrorCheck(r);
   assert.ok(c, 'check present');
   assert.equal(c.status, 'warn');
-  assert.match(c.detail, /trace\.json \+ \.spec-flow\/STATE\.md are tracked by git/);
+  assert.match(c.detail, /trace\.json \+ \.spec-flow\/STATE\.md are a legacy global mirror/);
   assert.match(c.fix, /git rm --cached \.spec-flow\/trace\.json \.spec-flow\/STATE\.md/);
 
-  // Apply the documented fix.
+  // Apply the documented fix: untrack and delete (1.1.0 no longer writes them in git).
   execFileSync('git', ['-C', dir, 'rm', '-q', '--cached', '.spec-flow/trace.json', '.spec-flow/STATE.md'], { stdio: 'ignore' });
+  fs.rmSync(path.join(dir, '.spec-flow', 'trace.json'));
+  fs.rmSync(path.join(dir, '.spec-flow', 'STATE.md'));
   assert.equal(run(['init-project', '--stack', 'node'], dir).ok, true);
   r = run(['doctor'], dir);
   assert.equal(mirrorCheck(r).status, 'ok');

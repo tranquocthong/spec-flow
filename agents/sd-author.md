@@ -168,7 +168,7 @@ The implementer of a task never reads the whole SD. `sd-slice` hands it the FR /
 A design built on a false fact about today's code (a topic name nobody publishes to, an envelope nobody sends, a column every query selects) fails late and expensively. When the SD relies on something that already exists in a repo:
 
 1. Check it before you write it: Grep / Glob / Read in that repo (`config.repos[<service>]`, or the project root on a single-repo project). Do not take the SRS's or plan's word for it.
-2. Record it as a §6.4 row: `| CF-01 | <repo> | \`path/to/File.ext#symbol\` | <the fact, one line> | FR-xxx |`. The Ref must be checkable: a path, a `path#symbol`, or a `ClassName#member` that a word search finds.
+2. Record it as a §6.4 row: `| CF-01 | <repo> | \`path/to/File.ext#symbol\` | <the fact, one line> | FR-xxx |`. The Ref must be checkable: a path, a `path#symbol`, a `ClassName#member`, or a literal text. **Absences are facts too, and the ones that break designs most often**: "nobody publishes to topic X", "the applier no longer writes the outbox", "the open-wallet flow does not call PartyClient". Write them with a leading `!` (`!event.v1`, `!src/.../Applier.java#outbox.save`); the engine checks that the target is NOT in the code. `repo:` may prefix the ref (`!party-ms:event.v1`).
 3. If the check contradicts the input (the plan says topic X, the code publishes to Y), the code wins: design on what is there, record the contradiction as a decision (`D<n>: ... because CF-03 shows ...`) and mention it in your summary. If you cannot settle it, add a §15 question with `Blocking: yes`.
 4. Leave the baseline table (`| Repo | Commit | Ref | Fetched |`) to the orchestrator: it runs `sd-baseline --write` after you.
 

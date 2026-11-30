@@ -20,6 +20,7 @@ allowed-tools: Read, Write, Edit, Bash, Agent
 
 ## Preconditions (hard gates)
 - SD approved (`sd-lint --feature <feature>` reports `ready: true`: 0 `TODO:MANUAL-REVIEW`, no open blocking §15 question, no open blocking `DESIGN-REVIEW.md` finding) — **the primary human gate**. After it the agent runs every step itself; the user runs nothing.
+- **Epic dependencies shipped** (only when the feature belongs to an epic): `epic-show --epic <slug>` → `blocked` must not list this feature, and `epic-contracts --epic <slug> --feature <feature> --check` must show no `broken` contract this feature consumes. A blocked phase builds on code that does not exist yet; a broken contract means the provider's code was removed after it shipped. Tell the user; do not start.
 - **Code baseline still holds** (only when the SD has §6.4 code facts): `sd-facts-check --feature <feature>`. A fact that was true when the SD was approved and is false now (`stale-on-base`) means the base branch moved under the design: show it to the user and route through `/sf:change` before building on it.
 - `CHECKLIST.yaml` exists (run `/sf:checklist` if not).
 
@@ -72,6 +73,7 @@ Deterministic per-FR complexity (1–10) — this is the **only** complexity sig
    ```
    node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs wave-plan --feature <feature>
    ```
+   **Multi-repo with an order** (`trace-repos --uses` declared, see *Repo order* below): `wave-plan` already holds back a consumer repo's tasks (`repoBlocked`) until its provider's tasks are done and its artifact is published; take tasks only from `ready`. Use `task-next` only when `repoBlocked` is empty.
    Returns `ready` (dependencies all `done`). It does **not** prove file-disjointness — files touched aren't known until a task runs. If `ready` has ≥2 tasks, judge disjointness yourself from each `title`/`details` (`task-get --id <id>`): different component/layer/file, no shared entity → safe to batch. Same file or one extends the other → sequential. **When in doubt, sequential** — a wrong guess means two executors clobber the same file with no worktree isolation. Otherwise: `task-next --tag <feature>`.
 
 2. **Spawn hybrid-executor** — one per task selected in step 1 (or, with `phase.executorReuse` on, hand a related task to the running one, see *Executor reuse* below) (multiple Agent calls in ONE message when the batch is file-disjoint). Give it: task details + `CONTEXT.md` + **the SD slice**, not the SD path:
@@ -151,6 +153,20 @@ Deterministic per-FR complexity (1–10) — this is the **only** complexity sig
    Diffs the error codes evidenced in task logs against SD §12.2. `spec-not-evidenced` → confirm the spec'd error is actually built. `impl-not-specced` → update SD §12.2, or fix the code to the spec'd one. Never blocks. (With `taskNotes: false` there are no logs to diff — it reports "no logs yet" and that is fine.)
 
 7. **Repeat** until no pending tasks remain.
+
+## Repo order (multi-repo features)
+
+When one repo of the feature provides an artifact the others build against (a shared SDK, a schema module), declare it once, at the start of the phase:
+```
+node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs trace-repos --feature <feature> --uses "wallet-ms:payment-sdk,ledger-ms:payment-sdk"
+node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs trace-repos --feature <feature> --publish "payment-sdk=./gradlew publishToMavenLocal"
+node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs repo-plan --feature <feature>
+```
+`repo-plan` gives the repo `order`, the `waves` that can run side by side, each repo's tasks, and `publishSteps`. Name the repo in every task title (`(wallet-ms)`) so tasks map to repos before they touch a file (`TASK_REPO_UNKNOWN` lists the ones that do not). When the last task of a provider is done, **run its publish command in that repo** and record it:
+```
+node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs repo-publish --feature <feature> --repo payment-sdk --version <v>
+```
+Only then do the consumer tasks show up in `wave-plan`'s `ready`. The same order is the merge order at ship (`rollout-order` → `mergeOrder`).
 
 ## Phase close-out
 
@@ -246,7 +262,7 @@ Deterministic per-FR complexity (1–10) — this is the **only** complexity sig
    This gate never invents a reason to run or to skip itself: `off`, and `ask` without an explicit yes, are the silent paths, and `verify-code` / regression remain the hard gates either way.
 
 4. **Ship** — **HARD GUARD (G3): do NOT ship unless `VERIFICATION.md` reads `status: passed`** (or `verified-adhoc` for an out-of-loop live verify). `failed` or missing → STOP, go back to the regression sweep. Once passed: stage, then invoke the bundled **commit** skill in `push` mode (`skills/commit`) — it writes the conventional-commit message, commits on the current `feat/<feature>` branch (it refuses to commit on the base branch when `branching.mode != off`), pushes, and surfaces the MR/PR link. Report the link.
-   - **Merge order (multi-repo):** `node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs rollout-order --feature <feature>`. When `repos` is non-empty, list the MR/PR links in that order and say it: "merge in this order: <repo> → <repo> → ...", with each step's flag and post-deploy check. A consumer merged after its producer, or a user built before the shared artifact is published, breaks the build or drops events.
+   - **Merge order (multi-repo):** `node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs rollout-order --feature <feature>`. When `mergeOrder` is non-empty, list the MR/PR links in that order (providers from `trace-repos --uses` first, then §14 order) and say it: "merge in this order: <repo> → <repo> → ...", with each step's flag and post-deploy check. A consumer merged after its producer, or a user built before the shared artifact is published, breaks the build or drops events.
    - **Tag the ship (G2):** `git tag -a <feature>-v<n> -m "<feature> shipped"` then `git push --tags` — a durable, greppable record that this SD reached a verified ship. Skip only if `branching.mode: off`.
    - **Multi-repo:** run the commit skill once per repo with staged changes (`cd` into each) → one PR per service; tag each. Report all links together.
    - **Record the ship, then name any leftover worktree.** `node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs state-update --feature <feature> --shipped --ref <tag-or-PR>`. If the result's `warnings` carry `WORKTREE CLEANUP` (this session, or a `config.repos` root, runs in a linked `git worktree`), **end your report with that reminder verbatim**: path, size, and the `git worktree remove` command. A worktree is a full checkout and nothing removes it on its own, so they pile up until the disk is full. **Do not remove it yourself**: the PR is not merged yet, so the user may still need it for review fixes, and it cannot be removed from inside itself. Tell the user to run the command from the main worktree once the PR is merged, then delete the merged branch.
