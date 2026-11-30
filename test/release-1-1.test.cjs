@@ -356,3 +356,97 @@ test('sd-lint: a caller row left unguarded on purpose (cites a risk, or a risk n
   assert.doesNotMatch(w, /CALLER_NO_FR: CM-22/);
   assert.match(w, /CALLER_NO_FR: CM-23/);
 });
+
+// ---- 1.1.2: review[] keeps FRs with a deleted file, ignores the feature's own landing --------
+
+test('drift-shipped: FR with one deleted file still lists its edited surviving file; the landing squash is not counted', () => {
+  const dir = repo();
+  const feat = 're-ekyc-p1-session-cif-update';
+  write(dir, '.spec-flow/specs/' + feat + '/SD.md', sdWith([]));
+  write(dir, 'src/Other.java', 'class Other {}\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'base');
+  // Executors link files while implementing (before anything lands on main).
+  const files = {
+    'FR-035': ['src/GateWebFilter.java', 'src/PassApplier.java'],
+    'FR-001': ['src/A.java', 'src/B.java'],
+    'FR-002': ['src/C.java', 'src/D.java'],
+  };
+  let task = 0;
+  for (const [fr, fs2] of Object.entries(files)) {
+    task++;
+    assert.equal(run(['trace-link', '--task', String(task), '--feature', feat, '--fr', fr, '--files', fs2.join(',')], dir).ok, true);
+  }
+  const fl = path.join(dir, '.spec-flow/specs', feat, 'file-links.json');
+  const store = JSON.parse(fs.readFileSync(fl, 'utf8'));
+  store.links.forEach((l) => { l.ts = new Date(clock + 1000).toISOString(); });
+  fs.writeFileSync(fl, JSON.stringify(store));
+  // An unrelated commit on main touches one linked file first: it becomes the inferred anchor.
+  write(dir, 'src/A.java', 'class A { /* pre */ }\n');
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'unrelated touch');
+  // The feature lands as one squash commit after the anchor.
+  for (const f of Object.values(files).flat()) write(dir, f, `class X { /* ${f} */ void run() { outbox.save("UPDATED"); } }\n`);
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'feat(re-ekyc): epic squash (#120)');
+  const landingSha = git(dir, 'rev-parse', '--short=12', 'HEAD');
+  // Later: the gate filter is deleted and the outbox write is removed inside the surviving applier.
+  git(dir, 'rm', '-q', 'src/GateWebFilter.java');
+  git(dir, 'commit', '-q', '-m', 'feat(re-ekyc): remove the gate filter');
+  write(dir, 'src/PassApplier.java', 'class X { void run() { } }\n');
+  // Same message prefix as the landing on purpose: messages must not decide what is landing.
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'feat(re-ekyc): AML re-screening, drop session pass outbox');
+
+  const r = run(['drift-shipped', '--feature', feat], dir);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  console.log('review[]:', JSON.stringify(r.data.review.map((x) => ({ fr: x.fr, gone: x.gone, commits: x.commits }))));
+  const fr35 = r.data.review.find((x) => x.fr === 'FR-035');
+  assert.ok(fr35, 'FR-035 is listed even though one of its files was deleted');
+  assert.deepEqual(fr35.gone, ['src/GateWebFilter.java']);
+  assert.match(fr35.files.join('\n'), /src\/PassApplier\.java \(1 commit\(s\): \w+ \S+ feat\(re-ekyc\): AML re-screening, drop session pass outbox\)/);
+  assert.doesNotMatch(fr35.files.join('\n'), /epic squash/, 'the landing commit is not counted');
+  assert.deepEqual(r.data.review.map((x) => x.fr), ['FR-035'], 'FRs touched only by the landing (FR-001 even through a pre-existing file) are not listed');
+  assert.deepEqual(r.data.landing.map((x) => x.sha), [landingSha], JSON.stringify(r.data.landing));
+  const nsr = r.data.warnings.find((w) => w.startsWith('NO_SHIP_RECORD'));
+  assert.match(nsr, /2 FR\(s\) left out of review\[\] because their only changes were the landing: FR-001, FR-002/);
+  assert.ok(r.data.warnings.some((w) => w.startsWith('LANDING_EXCLUDED')));
+  assert.ok(r.data.drift.some((d) => d.type === 'file-gone' && d.fr === 'FR-035'));
+
+  // --keep-landing counts everything again.
+  const k = run(['drift-shipped', '--feature', feat, '--keep-landing'], dir);
+  assert.ok(k.data.review.some((x) => x.fr === 'FR-002'));
+});
+
+test('design-review-scope: only (repo, class) pairs with an open finding are rechecked; sd-hash tells whether the SD changed', () => {
+  const dir = repo();
+  write(dir, '.spec-flow/specs/p5/SD.md', sdWith([]));
+  let r = run(['design-review-scope', '--feature', 'p5'], dir);
+  assert.equal(r.data.mode, 'full');
+  const hash = r.data.sdHash;
+  write(dir, '.spec-flow/specs/p5/DESIGN-REVIEW.md', [
+    '# Design Review: p5', '', `> SD: x · sd-hash: ${hash} · reviewed 2026-11-30`, '',
+    '| ID | Repo | Class | Verdict | Finding | Evidence | Blocking | Affects | Status |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| DR-01 | party-ms | ordering | risk | a | b | yes | FR-001 | open |',
+    '| DR-02 | party-ms | replay | gap | a | b | no | FR-001 | resolved |',
+    '| DR-03 | wallet-ms | read-paths | gap | a | b | yes | FR-002 | open |',
+    '| DR-04 | wallet-ms | read-paths | risk | a | b | no | FR-002 | open |', '',
+  ].join('\n'));
+  r = run(['design-review-scope', '--feature', 'p5'], dir);
+  assert.equal(r.data.mode, 'recheck');
+  assert.deepEqual(r.data.recheck, { 'party-ms': ['ordering'], 'wallet-ms': ['read-paths'] });
+  assert.equal(r.data.sdChanged, false);
+  write(dir, '.spec-flow/specs/p5/SD.md', sdWith([]) + '\n- **D1: x** — y. Affects: FR-001.\n');
+  assert.equal(run(['design-review-scope', '--feature', 'p5'], dir).data.sdChanged, true);
+});
+
+test('sd-baseline --repos: pins a commit per repo and warns when a working tree is on another branch', () => {
+  const dir = repo();
+  write(dir, 'src/a.js', 'x\n');
+  write(dir, '.spec-flow/specs/f/SD.md', sdWith([]));
+  git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'base');
+  git(dir, 'checkout', '-q', '-b', 'wip');
+  write(dir, 'src/a.js', 'y\n');
+  git(dir, 'commit', '-q', '-am', 'wip');
+  const r = run(['sd-baseline', '--feature', 'f'], dir);
+  assert.equal(r.data.rows[0].ref, 'main');
+  assert.equal(r.data.rows[0].worktree.atBaseline, false);
+  assert.ok(r.data.warnings.some((w) => w.startsWith('WORKTREE_NOT_AT_BASELINE') && /git -C \. show/.test(w)), JSON.stringify(r.data.warnings));
+});

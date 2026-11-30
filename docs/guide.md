@@ -241,7 +241,7 @@ The release workflow runs the Node and Python suites on Node 18 and 22, builds a
 
 Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 
-`bin/flow-tools.cjs` is the deterministic workflow engine, 51 subcommands. `bin/task-master` is the task engine with AI-shaped operations (`parse-prd`, `expand`, `update`, `research`) that are fulfilled by the host session.
+`bin/flow-tools.cjs` is the deterministic workflow engine, 52 subcommands. `bin/task-master` is the task engine with AI-shaped operations (`parse-prd`, `expand`, `update`, `research`) that are fulfilled by the host session.
 
 <details><summary><code>flow-tools.cjs</code> subcommands</summary>
 
@@ -263,13 +263,14 @@ Two CLIs ship in `bin/`. Both are zero-network and print one JSON line per call.
 | | `trace-impact --ids / --keywords / --changeset` | impacted FR, TC, error, task and file nodes |
 | | `trace-repos --feature [--set]` | declare or read the repo subset a feature targets |
 | | `drift-check --feature` | error codes in code versus SD section 12.2, `spec-not-evidenced` and `impl-not-specced` |
-| | `drift-shipped --feature [--ref] [--since] [--fr <id>]` | for a shipped feature: files each FR was built in that are gone from the base branch, §6.4 facts that no longer hold, and `review[]`: FRs whose files changed after shipping, with the commits. Without a ship record it measures from the first commit after the last trace-link and warns `NO_SHIP_RECORD`. A file counts for every FR of the task that touched it; `--fr` explains one FR (its tasks, files, how each was attributed, the commit range) |
+| | `drift-shipped --feature [--ref] [--since] [--fr <id>]` | for a shipped feature: files each FR was built in that are gone from the base branch, §6.4 facts that no longer hold, and `review[]`: FRs whose files changed after shipping, with the commits. Without a ship record it measures from the first commit after the last trace-link and warns `NO_SHIP_RECORD`. A file counts for every FR of the task that touched it; `--fr` explains one FR (its tasks, files, how each was attributed, the commit range). Commits that landed the feature's own files are not counted (`landing[]`; `--landing`, `--keep-landing`); an FR with a deleted file is still reviewed for its other files |
 | | `trace-repos --feature [--set] [--uses "consumer:provider,..."] [--publish "provider=<cmd>"]` | declare the repos of a feature, which repo uses which (a shared SDK), and the provider's publish command |
 | | `repo-plan --feature` | repo order and waves (providers first), tasks per repo, publish steps, consumer tasks held back; `wave-plan` applies the same hold (`repoBlocked`) |
 | | `repo-publish --feature --repo [--version]` | record that a provider's artifact is published, releasing its consumers' tasks |
 | SD context | `sd-lint --feature [--sd]` | the approval gate: `ready`, `blockers` (TODO markers, blocking open questions, open blocking design-review findings) and `warnings` (decisions/risks bound to no FR, questions with no Default, events with no `it` TC, entry points with no FR, missing artifacts, dangling ids) |
 | | `sd-facts-check --feature [--fetch]` | every §6.4 code fact checked at the repo's baseline commit and on the base branch: `holds`, `false-at-baseline`, `stale-on-base`, `false-on-base`; a `!` ref is a negative fact (must be absent); `.md` files and `.spec-flow/` never count as evidence |
 | | `sd-baseline --feature [--ref] [--write]` | the commit each repo the SD relies on is at; `--write` records it in §6.4 |
+| | `design-review-scope --feature` | for `/sf:design-review --recheck`: the (repo, class) pairs with an open finding in DESIGN-REVIEW.md, and whether the SD changed since (`sd-hash`) |
 | | `rollout-order --feature` | §14 steps in order, `mergeOrder` (providers first, then §14 order) and `opsSteps`: a step whose Repo is `ops` (or not a configured repo) is kept as a step but never counted as a repo |
 | Verify | `verify-collect --results` | runner output into `VERIFICATION.md` truths, `notVerified` holds status at `incomplete`; when the result carries `tests` rows it also writes a `## Summary` with per-suite (and, if rows carry an `evidence` label, per-evidence) counts |
 | | `verify-code [--feature] [--repos]` | tests, coverage, forbidden patterns, secret scan, scoped to the repos a feature touched |

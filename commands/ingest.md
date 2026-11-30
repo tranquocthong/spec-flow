@@ -99,7 +99,11 @@ Use it when developers designed the feature themselves (no SRS from the SD / Pro
    ```
    Spawn **sd-author** with: SRS path + SD draft from step 3 + `CONTEXT.md` (if present) + `--type` **+ an explicit first line of the spawn prompt: `Author all SD/CONTEXT prose in language: <config.language>` (e.g. `vi`).** Pass this even though sd-author also reads `config.json` — surfacing it explicitly is what makes the language actually take effect (a buried rule the sub-agent may skip is not enough). If `config.language` is `en`, no directive needed. Add a second line `SD detail: <stats.detail from step 3>`. **Model:** read `config.json → models.sdAuthor`; if set to a non-null value, pass it as the Agent tool's `model` param. If absent/`null` (the default), omit the param — sd-author inherits the main session's model.
 
-   **Multi-repo:** add the repo map (`config.repos`, name → path) to the spawn prompt so sd-author can check code facts in each service. Mode D: add `Input kind: design`.
+   **Code baseline for sd-author.** Before spawning it, pin the commit each repo's code is read at:
+   ```
+   node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs sd-baseline --feature <feature> --repos all     # multi-repo; single repo: omit --repos
+   ```
+   Pass every row to sd-author (`repo, root, commit, ref, worktree.atBaseline`). `WORKTREE_NOT_AT_BASELINE` means that repo's working tree is on another branch: sd-author then reads it with `git show` / `git grep` at the commit instead of Grep on the files. Do not check out anything in the user's repos to "fix" it. Mode D: add `Input kind: design`.
 
    sd-author will:
    - Merge fragmented/list-intro FR rows into atomic requirements; drop non-requirements.

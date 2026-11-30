@@ -2,6 +2,20 @@
 
 All notable changes to spec-flow. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions are git tags on `main`.
 
+## [1.1.2] — 2026-11-30
+
+### Fixed
+
+- **`drift-shipped` dropped an FR from `review[]` as soon as one of its files was deleted** (`lib/drift.cjs`, the `!e.gone.length` filter). FR-035 had 18 files, one deleted, and the edits to its surviving files were hidden; it appeared only as `file-gone` in `drift[]`. `review[]` and `drift[]` are now independent: an FR with a deleted file is still reviewed for its other files. The 1.1.1 fixes (attribution through the task, `--full-history`) were real but were not this case.
+- **`review[]` was noise without a ship record.** With an inferred anchor, the commit that landed the feature itself fell after it, so every FR looked changed (16 listed, almost all for the landing alone). Per file, the commit that added it in the range (`--diff-filter=A`) and everything before it are now landing, not change; the add-commits are the landing for the whole repo, so a pre-existing file the landing modified is not counted either. Commit messages are not used, because later fixes on the same epic share its prefix. `landing[]` lists what was excluded, `NO_SHIP_RECORD` says how many FRs it left out and which; `--landing <sha,...>` adds commits, `--keep-landing` counts everything. `review[]` is sorted by commits after landing, newest first.
+- **sd-author could not read code at the baseline commit.** It had Grep / Glob but no git, while the repos' working trees were on other branches, so checking was pushed to the review step. It now gets read-only git (`grep`, `show`, `ls-tree`, `log` at the pinned commit) and `sd-facts-check`. `/sf:ingest` pins a commit per repo first with `sd-baseline --repos all`, which now reports each working tree's branch and warns `WORKTREE_NOT_AT_BASELINE` with the git command to read it instead.
+
+### Added
+
+- **`/sf:design-review --recheck`** and `design-review-scope --feature`: after the SD is fixed, rerun only the (repo, class) pairs that still have an open finding instead of the whole checklist (about 45 minutes per repo). `sd-hash` in the DESIGN-REVIEW.md header says whether the SD changed since. sd-reviewer answers `unchecked` after about fifteen searches on one class instead of stalling the review.
+
+Not verified on the reported feature: the hub that reproduces it is on another machine. The regression test builds its shape (one FR with two files, landing after the last trace-link, then one commit deletes A and another edits B, with the same message prefix as the landing). Run on the real data: `drift-shipped --feature re-ekyc-p1-session-cif-update` and compare `review[]` with `git log 1d451489..origin/main -- <the feature's files>`.
+
 ## [1.1.1] — 2026-11-30
 
 Run against the real SDs of the epic (58 code facts, 11 of them negative, all checked) after 1.1.0. Three things did not hold up.

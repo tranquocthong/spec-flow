@@ -1,6 +1,6 @@
 ---
 description: Review an SD against the code before the approval gate. Checks every code fact the design relies on, then answers a fixed checklist (facts, ordering, replay, idempotency, entry points, version skew, null/unknown, in-flight work, read paths) per repo with path:line evidence. Writes DESIGN-REVIEW.md; open blocking findings block parse_prd.
-argument-hint: "[<feature>] [--fetch] [--repos a,b]"
+argument-hint: "[<feature>] [--recheck] [--fetch] [--repos a,b]"
 allowed-tools: Read, Write, Edit, Bash, Agent
 ---
 
@@ -10,7 +10,15 @@ allowed-tools: Read, Write, Edit, Bash, Agent
 
 > **Read-only on code.** This command writes exactly one file, `.spec-flow/specs/<feature>/DESIGN-REVIEW.md`, and (step 2) the baseline table in the SD. It never edits application code and never changes the SD's design: findings go to the human and to sd-author.
 
-Input: `$ARGUMENTS` — feature slug (default: the active feature), `--fetch` to fetch each repo's base branch first, `--repos` to limit the repos reviewed.
+Input: `$ARGUMENTS` — feature slug (default: the active feature), `--recheck` to redo only what still has open findings, `--fetch` to fetch each repo's base branch first, `--repos` to limit the repos reviewed.
+
+## `--recheck` — after the SD was fixed
+
+A full review costs roughly 45 minutes per repo. After sd-author (or you) fixed the SD for the findings, do not run the whole checklist again:
+```
+node ${CLAUDE_PLUGIN_ROOT}/bin/flow-tools.cjs design-review-scope --feature <feature>
+```
+`recheck` maps each repo to the classes that still have an open finding. Run steps 2 (facts, always: it is cheap) and 3 only for those repos, telling each reviewer to answer **only those classes** and the open findings' ids. In step 4 replace the rows of those (repo, class) pairs, keep every other row as it is, and update the header's `sd-hash`. `mode: none` → nothing open, nothing to do. When the SD fix added new event contracts, entry points or rollout steps (not just changed the ones under review), run the full review instead: the new parts have never been checked.
 
 ## Steps
 
@@ -34,7 +42,7 @@ Input: `$ARGUMENTS` — feature slug (default: the active feature), `--fetch` to
    ```markdown
    # Design Review: <feature>
 
-   > SD: .spec-flow/specs/<feature>/SD.md · reviewed <YYYY-MM-DD> · repos: <a@sha, b@sha> · ok <n> · n/a <n>
+   > SD: .spec-flow/specs/<feature>/SD.md · sd-hash: <sdHash from design-review-scope> · reviewed <YYYY-MM-DD> · repos: <a@sha, b@sha> · ok <n> · n/a <n>
 
    | ID | Repo | Class | Verdict | Finding | Evidence | Blocking | Affects | Status |
    | --- | --- | --- | --- | --- | --- | --- | --- | --- |
