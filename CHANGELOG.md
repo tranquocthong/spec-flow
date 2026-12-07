@@ -2,6 +2,23 @@
 
 All notable changes to spec-flow. Format loosely follows [Keep a Changelog](https://keepachangelog.com/); versions are git tags on `main`.
 
+## [2.0.0] — 2026-12-07
+
+spec-flow now runs on a third host, Antigravity (agy), from the same sources as the Claude Code and Codex builds. Checked end to end in agy on a sample service: init, ingest, checklist, phase, manual-test, ship, change, bug and resync. Project artifacts are unchanged, so a feature started in one host continues in another.
+
+### Added
+
+- **Antigravity (agy) plugin**, generated from the same sources as the Claude Code and Codex builds: `node scripts/build-agy.cjs` writes `dist/agy/sf`, installed with `agy plugin install`. Sixteen `/sf-*` skills, the three agents as agy subagents with mapped tool names, and the three hooks adapted to agy events (anchor on `PreInvocation`, drift and regression recording on `PostToolUse`). Installing the repository root through agy's own Claude Code conversion left `${CLAUDE_PLUGIN_ROOT}` empty, so every engine call failed first, and the hooks read Claude payload fields and never fired. Guide: [docs/agy.md](docs/agy.md).
+- `scripts/validate-agy.cjs` and `.github/workflows/agy-release.yml`, which attaches `spec-flow-agy.tar.gz` to each published release. The validator fails a build whose SKILL.md would exceed the 24000 bytes agy loads.
+
+### Fixed
+
+- **The SD drift hook stayed silent for every implemented file** (Claude Code, Codex and agy). Since `3cd5c4e`, `trace-build` persists only SD-derived links, and task-file / fr-file links and task status are merged back at read time from `file-links.json` and `tasks.json` by `core.hydrateTrace`. `hooks/sd-drift-detect.sh` still read raw `trace.json`, so an edit to a file linked to an untested FR or to a task in review matched nothing. It now hydrates each feature trace first. Found in an agy end-to-end run: a file recorded by `trace-link` for a task in `review` produced no warning. The hook's tests had kept passing because they wrote file links straight into `trace.json`; two new cases use the real `trace-link` + `tasks.json` shape.
+
+### Changed
+
+- `scripts/build-common.cjs` holds the helpers the Codex and agy builds share. The Codex output is unchanged apart from `build-info.json` hashing the new file.
+
 ## [1.1.3] — 2026-11-30
 
 Reported on a phase across five declared repos: every task close ran the full suite in all five worktrees.

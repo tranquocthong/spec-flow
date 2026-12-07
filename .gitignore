@@ -10,3 +10,6 @@ __pycache__/
 
 # Generated Codex distribution
 /dist/codex/
+
+# Generated agy distribution
+/dist/agy/

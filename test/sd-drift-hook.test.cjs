@@ -78,6 +78,46 @@ test('falls back to the global mirror for a project with no per-feature traces',
   assert.match(r.stderr, /FR-009/, 'pre-per-feature projects keep working');
 });
 
+// trace-build persists only SD-derived links; trace-link writes file-links.json and
+// task status lives in tasks.json. The hook read raw trace.json, so after
+// 3cd5c4e it matched no implemented file at all. These cases use the real shape.
+const FLOW = path.join(__dirname, '..', 'bin', 'flow-tools.cjs');
+function flow(dir, args) {
+  const r = spawnSync(process.execPath, [FLOW, ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, CLAUDECODE: '' } });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  return JSON.parse(r.stdout);
+}
+function persistedTrace(dir, feature, frs, tcLinks = []) {
+  const d = path.join(dir, '.spec-flow', 'specs', feature);
+  fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(d, 'trace.json'), JSON.stringify({
+    feature, nodes: { fr: frs.map(id => ({ id, text: `requirement ${id}` })), tc: [] }, links: tcLinks,
+  }));
+}
+
+test('finds a file recorded by trace-link (file-links.json), not only links inside trace.json', () => {
+  const dir = tmpProject();
+  flow(dir, ['init-project', '--stack', 'node']);
+  persistedTrace(dir, 'alpha', ['FR-001']);              // FR-001 has no TC
+  flow(dir, ['trace-link', '--feature', 'alpha', '--task', '1', '--fr', 'FR-001', '--files', 'src/a.js']);
+  const r = runHook(dir, 'src/a.js');
+  assert.equal(r.code, 0);
+  assert.match(r.stderr, /FR-001/, 'trace-link evidence must reach the hook');
+  assert.match(r.stderr, /no linked test cases/);
+});
+
+test('warns for a task in review using its status from tasks.json', () => {
+  const dir = tmpProject();
+  flow(dir, ['init-project', '--stack', 'node']);
+  persistedTrace(dir, 'alpha', ['FR-001'], [{ type: 'fr-tc', from: 'FR-001', to: 'TC-001' }]);
+  const task = flow(dir, ['task-add', '--tag', 'alpha', '--title', 'Build A']).data.id;
+  flow(dir, ['task-set-status', '--tag', 'alpha', '--id', String(task), '--status', 'review']);
+  flow(dir, ['trace-link', '--feature', 'alpha', '--task', String(task), '--fr', 'FR-001', '--files', 'src/a.js']);
+  const r = runHook(dir, 'src/a.js');
+  assert.equal(r.code, 0);
+  assert.match(r.stderr, new RegExp(`task #${task} "Build A" \\[review\\]`));
+});
+
 test('no .spec-flow directory → silent, exit 0', () => {
   const dir = tmpProject();
   const r = runHook(dir, 'src/Anything.java');

@@ -15,12 +15,13 @@ The manual-test runner needs Python 3 with PyYAML (`pip3 install pyyaml`).
 
 ## Running the tests
 
-All three suites must be green before a change lands:
+All four checks must be green before a change lands:
 
 ```sh
 node --test test/*.test.cjs                                     # engine
 cd skills/manual-test/scripts && python3 -m unittest checklist_lib.tests.test_checklist_lib
 node scripts/build-codex.cjs && node scripts/validate-codex.cjs # Codex distribution
+node scripts/build-agy.cjs && node scripts/validate-agy.cjs     # agy distribution
 ```
 
 ## Working on the engine
