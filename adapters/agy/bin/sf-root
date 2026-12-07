@@ -1,0 +1,3 @@
+#!/bin/sh
+# Print the absolute root of the installed SF agy plugin (its bin/ is on PATH).
+cd "$(dirname "$0")/.." && pwd

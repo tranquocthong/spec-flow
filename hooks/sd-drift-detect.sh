@@ -89,9 +89,20 @@ var links = [];
 var frNodes = [];
 var taskNodes = [];
 
+// trace.json persists only the SD-derived links; task-file / fr-file links and
+// task nodes live in file-links.json + tasks.json and are merged back at read
+// time by core.hydrateTrace. Reading the raw file matched nothing, so this hook
+// stayed silent for every implemented file. Fall back to the raw trace only if
+// the engine cannot be loaded.
+var hydrate = null;
+try { hydrate = require(path.join(process.argv[2] || '', 'lib', 'core.cjs')).hydrateTrace; } catch(e) {}
+
 traceFiles.forEach(function(tf) {
   var trace;
   try { trace = JSON.parse(fs.readFileSync(tf.file, 'utf8')); } catch(e) { return; }
+  if (hydrate) {
+    try { trace = hydrate(tf.feature || trace.feature || null, trace) || trace; } catch(e) {}
+  }
   var tLinks = trace.links || [];
   var tNodes = trace.nodes || {};
   var hit = false;
@@ -146,6 +157,6 @@ if (warnings.length > 0) {
   warnings.forEach(function(w) { process.stderr.write('  WARNING: ' + w + '\n'); });
   process.stderr.write('  Run: node bin/flow-tools.cjs trace-impact --ids \"' + allIds + '\"\n');
 }
-" "$file_path" 2>&1 || true
+" "$file_path" "$PLUGIN_ROOT" 2>&1 || true
 
 exit 0

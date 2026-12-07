@@ -1,172 +1,101 @@
 # spec-flow
 
-**Your coding agent says "done". spec-flow makes it prove it.**
+**Spec-driven development plugin for Claude Code, Codex and Antigravity (agy).**
+
+You give it the requirements. It writes a design (SD) for you to approve, splits it into tasks,
+implements each task, tests it against your running service, and opens the PR.
 
 [![release](https://img.shields.io/github/v/release/tranquocthong/spec-flow)](https://github.com/tranquocthong/spec-flow/releases)
 [![license](https://img.shields.io/github/license/tranquocthong/spec-flow)](LICENSE)
 [![codex release](https://github.com/tranquocthong/spec-flow/actions/workflows/codex-release.yml/badge.svg)](https://github.com/tranquocthong/spec-flow/actions/workflows/codex-release.yml)
-
-A spec-driven workflow plugin for Claude Code and Codex. You approve one design per feature.
-The agent breaks it into tasks, writes the code, runs real tests against your running service
-(HTTP, Kafka, SQL, Redis), and opens the PR. A feature is not done until a test ran and
-asserted something. Every requirement stays linked to its tests, tasks and source files, so a
-change or a bug touches only what it should, months later, in a fresh session.
-
-![The API answers 202, but the CHECKLIST checks the database and fails: no delivery log was written. After the fix, the same command passes.](docs/assets/demo.gif)
-
-*The API said 202 and the feature looked done. The CHECKLIST also checked the database, found
-no delivery log, and failed it. Same command after the fix: green.*
+[![agy release](https://github.com/tranquocthong/spec-flow/actions/workflows/agy-release.yml/badge.svg)](https://github.com/tranquocthong/spec-flow/actions/workflows/agy-release.yml)
 
 ```
 /plugin marketplace add tranquocthong/spec-flow
 /plugin install sf@claude-spec-flow
 ```
 
-## The problem it solves
-
-Coding agents are fast. On a real project they fail in the same few ways, and spec-flow is
-built around each of them.
-
-| What goes wrong with an agent alone | What spec-flow does about it |
-| --- | --- |
-| "All tests pass", but the tests mocked everything, and the endpoint returns 500 against the real database. | Each feature gets a `CHECKLIST.yaml` that runs against your live service and checks the side effects in SQL, Redis and Kafka. A test that asserts nothing is reported as **not verified**, never as passed. |
-| Context runs out, or you open a new session, and the agent no longer knows what was built or what comes next. | State lives on disk, committed with your code. `/sf:status` prints the exact next command in any session, on any machine, in Claude Code or Codex. |
-| Requirements change, and the agent either rewrites too much or quietly misses the part that mattered. | Requirements are diffed against a frozen copy. Only the tasks linked to a changed requirement reopen. |
-| A bug gets "fixed" and comes back two weeks later. | `/sf:bug` writes a failing reproduction test first, fixes, and keeps the test in the regression suite. |
-| After 30 features nobody can say whether requirement FR-014 was built, or how anyone knows. | Every requirement links to its test cases, its tasks and the files that implemented it. |
-
-## How it works
+## Quick start
 
 ```
 /sf:init                          # once per repo
-/sf:ingest docs/srs/refund.md     # requirements in, one design out (bare /sf:ingest interviews you instead)
-                                  #   -> read .spec-flow/specs/refund/SD.md and approve it
-/sf:checklist refund              # the design's test cases become runnable tests
-/sf:phase refund                  # tasks -> code -> tests -> commit -> PR link
+/sf:ingest docs/srs/refund.md     # requirements -> design .spec-flow/specs/refund/SD.md, you approve it
+/sf:checklist refund              # the design's test cases -> runnable CHECKLIST.yaml
+/sf:phase refund                  # tasks -> code -> tests -> commit -> PR
 ```
 
-Back later, in any session: `/sf:status` reads the disk and prints the exact next command.
+No requirements file? Run `/sf:ingest` with no argument and it interviews you.
+Back in a new session? `/sf:status` prints the next command.
 
-**You approve once, then it drives.** After the design is approved you do not type the steps.
-Each requirement is scored 1 to 10: small ones go straight to code, bigger ones are broken into
-subtasks, the hardest are researched first. It pauses to show you the task list, when a test
-fails, and to ask whether you want an independent review of the diff before it ships.
+## What it does
 
-**"Done" means a test ran.** The bundled runner executes `CHECKLIST.yaml` against your running
-service: HTTP calls, Kafka events, SQL and Redis checks on the side effects, shell steps. HTTP 200
-alone is not a pass. A feature ships only when its regression run is green, and the results are
-written to `VERIFICATION.md` next to the design.
+- **Requirements to design.** Prose, tables or bullets, English or Vietnamese, become atomic
+  requirements, test cases and error codes in one design document. Ambiguous spots are flagged
+  for you to resolve before any task is created.
+- **Design to code.** Tasks are scored by complexity: small ones go straight to code, bigger ones
+  are split into subtasks, the hardest are researched first.
+- **Tests against the real service.** `CHECKLIST.yaml` runs HTTP calls, Kafka events, SQL and
+  Redis checks against your running service. A feature ships only when its regression run is
+  green. A test that asserts nothing is reported as not verified.
+- **Changes and bugs.** `/sf:change` edits one row in the design and reopens only the tasks it
+  touches. `/sf:resync` diffs a new version of the requirements and updates only what changed.
+  `/sf:bug` writes a failing reproduction test first, then fixes.
+- **Traceability.** Every requirement links to its test cases, tasks and source files.
+- **State in your repo.** Markdown, YAML and JSON committed next to your code. Pick up in any
+  session, in Claude Code, Codex or agy.
+- **Your code rules enforced.** Write them once in `project-author.md`; every task is checked
+  against them.
 
-**Changes touch only what changed.** Change one requirement and exactly the tasks that built it
-reopen. When product sends a new version of the requirements, `/sf:resync` diffs it against the
-frozen copy and updates only the affected parts of the design, the tasks and the tests.
+Zero-dependency Node CLI. No API key, no server, no MCP.
 
-**Messy input is fine.** Requirements in prose, tables or bullets, in English or Vietnamese. An
-agent turns them into atomic requirements, test cases and error codes, and marks only the
-genuinely ambiguous spots for you to resolve. No task is created while one is left open. No
-requirements file at all? `/sf:ingest` interviews you and writes one.
+![The API answers 202, but the CHECKLIST checks the database and fails: no delivery log was written. After the fix, the same command passes.](docs/assets/demo.gif)
 
-**Your rules, enforced.** Write your team's code rules once in `project-author.md`. Every task
-reports pass or violated against each rule, and an open violation is sent back to be fixed. Conventions learned
-while writing designs are appended to the same committed file, so the next design starts from
-them.
+*The API answered 202. The CHECKLIST also checked the database, found no delivery log, and
+failed. Same command after the fix: green.*
 
-**Nothing to run or pay for.** 12 commands, 2 agents and a zero-dependency Node CLI. No API key,
-no server, no MCP, no network. Everything it writes is markdown, YAML and JSON, committed next to
-your code.
+## Commands
 
-## The process scales with the work
-
-Spec-driven workflows usually cost too much: a small feature becomes a roadmap entry, a research
-note, a plan, a summary and a verification report, an hour of documents before the first line
-of code. spec-flow keeps the one part that pays for itself, a design a human signs off, and
-drops the rest.
-
-| The work | What spec-flow asks of you |
+| You want to | Run |
 | --- | --- |
-| A bug | A one-line description. It writes a failing test first, then fixes. No design document. |
-| A small change to a shipped feature | One edited row in the design. |
-| A feature | One design document to read and approve. |
-| An epic (more than 25 requirements) | Approve a split into sub-features, each with its own design. |
+| Set up spec-flow in this repo | `/sf:init` |
+| Start a feature from a requirements file | `/sf:ingest <srs.md>` |
+| Start a feature from an idea | `/sf:ingest` (interview) |
+| Build an approved feature | `/sf:phase <feature>` |
+| Run the feature's tests | `/sf:manual-test <feature>` |
+| Change a shipped feature | `/sf:change "<description>"` |
+| Apply a new version of the requirements | `/sf:resync <srs_v2.md>` |
+| Fix a bug, including in legacy code | `/sf:bug "<description>"` |
+| Split a feature too big for one design | `/sf:split <srs.md>` |
+| Save state before context runs out | `/sf:checkpoint` |
+| See where you are, check the install | `/sf:status`, `/sf:doctor` |
 
-## Is it for you?
+## Good fit, bad fit
 
-**A good fit when:**
+Built for backend services and APIs that live for months, with requirements that change. Works
+on existing codebases from today forward, and across several service repos from one design.
 
-- You build backend services and APIs, alone or in a small team, and you want the agent's work
-  checked against the real thing.
-- The project will live for months. Features get changed, bugs come in, and you need to know
-  what was built and why.
-- Requirements come from someone else (a client, a product owner, a BA), or you want to write
-  them down once and have the agent hold to them.
-- One feature spans several service repos. One design drives the code in each, one PR per repo.
-- The codebase already exists. You adopt spec-flow from today forward; it never invents a design
-  for old code, and `/sf:bug` works on code that never had one.
-
-**Not the right tool when:**
-
-- You are prototyping or exploring. Just prompt the agent.
-- The feature is mostly UI and "tested" means looking at the screen. The runner checks behaviour
-  through APIs, events and data, not pixels.
-- You want long-horizon planning with a roadmap and milestones. GSD and BMAD-METHOD do that well.
-
-## Which command do I run?
-
-| You have or want | Run |
-| --- | --- |
-| First time in this repo | `/sf:init` |
-| A new feature from a requirements file | `/sf:ingest <srs.md>` |
-| Just an idea, no file | `/sf:ingest`. It interviews you and writes the requirements |
-| Build the approved feature | `/sf:phase <feature>` |
-| Product changed the requirements | `/sf:resync <srs_v2.md>` |
-| Change or extend a shipped feature | `/sf:change "<description>"` |
-| A bug, including in legacy code | `/sf:bug "<description>"` |
-| A feature too big for one design | `/sf:split <srs.md>` |
-| Run the tests | `/sf:manual-test <feature>` |
-| Context is running out mid-task | `/sf:checkpoint`, then `/sf:status` next session |
-| Where am I? Is the install healthy? | `/sf:status`, `/sf:doctor` |
-
-## How it compares
-
-[GSD](https://github.com/open-gsd/gsd-core), [spec-kit](https://github.com/github/spec-kit) and
-[BMAD-METHOD](https://github.com/bmad-code-org/BMAD-METHOD) are strong at turning your own idea
-into a plan. spec-flow puts its weight on the other end: proving the code does what the spec
-says, and keeping that true as the spec changes.
-
-| | GSD | spec-kit | BMAD-METHOD | spec-flow |
-| --- | --- | --- | --- | --- |
-| Documents per unit of work | one per step: context, research, plan, summary, UAT, verification | spec, plan and tasks per feature | documents across several planning roles | one design per feature; bugs need none |
-| Requirements change after build | add or re-plan phases | refine the artifacts and re-run | re-enter the planning loop | diff against a snapshot; only affected tasks reopen |
-| When is it done | verification and UAT documents | convergence loop | verify phase | a test ran against the live service and asserted; empty tests count as not verified |
-| Requirement to code | requirements mapped to phases | not a stated goal | not a stated goal | each requirement linked to its tests, tasks and files |
-
-Written from each project's public documentation in September 2026. If something is wrong,
-open an issue and it gets fixed.
+Not the right tool for prototyping, for UI work that is tested by looking at the screen, or for
+long-horizon roadmap planning (GSD and BMAD-METHOD do that well).
 
 ## Install
 
-**Claude Code**
+**Claude Code:** the two commands at the top, then reload and run `/sf:doctor`. Needs Node 18+
+and Python 3 with PyYAML (`pip3 install pyyaml`) for the test runner.
 
-```
-/plugin marketplace add tranquocthong/spec-flow
-/plugin install sf@claude-spec-flow
-```
+**Codex:** download `spec-flow-codex.tar.gz` from a
+[release](https://github.com/tranquocthong/spec-flow/releases) and see [docs/codex.md](docs/codex.md).
+**Antigravity (agy):** download `spec-flow-agy.tar.gz` from a
+[release](https://github.com/tranquocthong/spec-flow/releases), extract it and run
+`agy plugin install <path>/sf`. Commands are spelled `/sf-init`, `/sf-phase` and so on. See
+[docs/agy.md](docs/agy.md).
 
-Reload Claude Code and run `/sf:doctor`. Needs Node 18 or newer, and Python 3 with PyYAML
-(`pip3 install pyyaml`) for the test runner.
-
-**Codex** gets a plugin generated from the same sources. Download `spec-flow-codex.tar.gz` from
-a [release](https://github.com/tranquocthong/spec-flow/releases) and see [docs/codex.md](docs/codex.md).
-A feature started in one tool continues in the other from the same files.
+A feature started in one tool continues in the others: they share the same files in your repo.
 
 ## Learn more
 
-- [docs/guide.md](docs/guide.md): every flow step by step, the gates, the files it writes,
-  configuration and the engine commands.
-- [docs/codex.md](docs/codex.md): running under Codex.
-- [CHANGELOG.md](CHANGELOG.md): every release, including the bugs real projects found and how
-  they were verified.
+- [docs/guide.md](docs/guide.md): every flow step by step, the files it writes, configuration.
+- [docs/codex.md](docs/codex.md), [docs/agy.md](docs/agy.md): running it in Codex and in Antigravity.
+- [docs/comparison.md](docs/comparison.md): how it differs from GSD, spec-kit and BMAD-METHOD.
+- [CHANGELOG.md](CHANGELOG.md): every release.
 
-spec-flow is covered by more than 1,200 engine tests and 89 runner tests. If it helps you, a star helps
-other people find it. Issues and contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md).
-MIT licensed.
+Issues and contributions welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). MIT licensed.

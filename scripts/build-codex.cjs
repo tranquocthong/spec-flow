@@ -5,30 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { write, walk, frontmatter } = require('./build-common.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const SKILLS = { 'manual-test': 'sf-testing', commit: 'sf-commit', 'srs-to-sd': 'sf-srs-to-sd' };
-function write(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, value);
-}
-function walk(dir) {
-  return fs.readdirSync(dir, { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name)).flatMap(e => {
-    if (['__pycache__', '.DS_Store'].includes(e.name) || e.name.endsWith('.pyc')) return [];
-    const p = path.join(dir, e.name);
-    if (e.isSymbolicLink()) throw new Error(`Unexpected symlink: ${p}`);
-    return e.isDirectory() ? walk(p) : [p];
-  });
-}
-function frontmatter(text) {
-  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
-  if (!match) throw new Error('Missing source frontmatter');
-  const desc = match[1].match(/^description:\s*(.*)(?:\n((?:[ \t]+[^\n]*\n?)*))?/m);
-  if (!desc) throw new Error('Missing source description');
-  let description = desc[1].trim();
-  if (/^[>|][-+]?$/.test(description)) description = (desc[2] || '').trim().replace(/\s+/g, ' ');
-  else if (description.startsWith('"')) description = JSON.parse(description);
-  return { description, body: text.slice(match[0].length) };
-}
 function transform(text) {
   text = text.replaceAll('${CLAUDE_PLUGIN_ROOT}', '${SPEC_FLOW_ROOT}')
     .replaceAll('$ARGUMENTS', '<user arguments>')
@@ -110,7 +89,7 @@ function build(out = path.join(ROOT, 'dist/codex')) {
     name: 'spec-flow-codex', interface: { displayName: 'Spec Flow for Codex' },
     plugins: [{ name: 'sf', source: { source: 'local', path: './plugins/sf' }, policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' }, category: 'Productivity' }]
   }, null, 2) + '\n');
-  for (const file of ['LICENSE', 'adapters/codex/runtime.md', '.claude-plugin/plugin.json', 'scripts/build-codex.cjs', 'adapters/codex/plugins/sf/.codex-plugin/plugin.json']) {
+  for (const file of ['LICENSE', 'adapters/codex/runtime.md', '.claude-plugin/plugin.json', 'scripts/build-codex.cjs', 'scripts/build-common.cjs', 'adapters/codex/plugins/sf/.codex-plugin/plugin.json']) {
     hashes[file] = createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex');
   }
   let commit = null;

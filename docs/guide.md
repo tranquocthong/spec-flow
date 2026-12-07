@@ -1,13 +1,14 @@
 # spec-flow guide
 
 The full reference behind the [README](../README.md): every flow step by step, the gates,
-the files it writes, configuration, Codex, and the engine commands.
+the files it writes, configuration, Codex, Antigravity (agy), and the engine commands.
 
 - [The flows](#the-flows)
 - [Gates that never move](#gates-that-never-move)
 - [What lands in your repo](#what-lands-in-your-repo)
 - [Configuration](#configuration)
 - [Codex](#codex)
+- [Antigravity (agy)](#antigravity-agy)
 - [Engine reference](#engine-reference)
 - [Repository layout](#repository-layout)
 - [Status, tests and contributing](#status-tests-and-contributing)
@@ -168,7 +169,7 @@ Everything policy-shaped lives as data in `.spec-flow/config.json`, seeded by `/
 "models": { "sdAuthor": null, "hybridExecutor": "sonnet", "codeReviewer": "sonnet", "sdReviewer": "sonnet" }
 ```
 
-**AI mode for task generation.** Default is `agent-native`: the active Claude Code or Codex session fulfils a generation spec and the engine validates and imports the result. For CI or cron with no host agent, set `taskCore.headlessFallback` to an HTTP endpoint, model and key from the environment. Off by default, and the engine opens no HTTP client unless it is configured. Details in [docs/ai-hybrid-usage.md](ai-hybrid-usage.md).
+**AI mode for task generation.** Default is `agent-native`: the active Claude Code, Codex or agy session fulfils a generation spec and the engine validates and imports the result. For CI or cron with no host agent, set `taskCore.headlessFallback` to an HTTP endpoint, model and key from the environment. Off by default, and the engine opens no HTTP client unless it is configured. Details in [docs/ai-hybrid-usage.md](ai-hybrid-usage.md).
 
 **Verification gate.** `verify.testCommand`, `coverageThreshold`, `forbiddenPatterns`, `secretScan`, per repo when a feature spans several repositories (`config.repos`). `verify-code --task` (or `--files`) runs only that task's tests; on a multi-repo hub the declared repos that hold none of the task's files skip tests (`testsSkippedRepos`) instead of running their full suite, and a path without the `<repo>/` prefix goes to the one repo where it exists or fails `FILES_REPO_UNKNOWN`. `--repos` empty, naming an unknown repo, or misspelt `--repo` is an error, never a fallback to every repo. Scoped tests run: automatically for Gradle, Maven and a plain `go test` command (narrowed to the task's packages; leading env assignments such as `APP_TEST_DB=1 go test ./...` are kept, so put the env a DB-backed suite needs right in `testCommand`), through `verify.taskTestCommand` (a template with `{files}`) for other stacks. An empty `testCommand` makes the gate skip tests on every task; `/sf:doctor` warns `WARN_TESTCOMMAND_EMPTY` and names the command to set. `verify.scanPath` is the directory forbidden-patterns, code rules and secret-scan read; `/sf:init` sets `src` only when it exists, and a path that does not exist makes those checks warn "nothing was scanned".
 
@@ -206,7 +207,7 @@ Everything policy-shaped lives as data in `.spec-flow/config.json`, seeded by `/
 | `confirmTasks` | `true` | Pause after seeding to show the task list before building. |
 | `taskNotes` | `false` | Append an AI-written progress note to each task. Costs one AI call per task; only for a human-readable history. |
 | `codeReview` | `"off"` | Independent review of the finished diff before ship: `"off"`, `"ask"` (asks you each time) or `"always"`. |
-| `executorReuse` | `false` | Keep the executor running across **related** tasks of a feature. A task is related when it depends on the one the executor just finished or works in the same component, package or files; it is handed over with `SendMessage` and skips re-learning the codebase (about a quarter of a task's time on a measured epic). An unrelated task still gets a fresh executor that loads its own context. Hosts without `SendMessage` (Codex) always spawn fresh. Messaging an executor re-sends its whole transcript, which is cheap only while the prompt cache is warm (about 5 minutes). **Cost guard:** reuse only within `executorReuseMaxIdleSec` (default `240`) of the executor's last return and for at most `executorReuseMaxTasks` tasks (default `3`); never across a pause, `--resume`, `/sf:checkpoint` or a wait on you. A cold resume re-bills the full transcript uncached and can exhaust a usage window in one message. Leave this option `false` if you often step away mid-run. |
+| `executorReuse` | `false` | Keep the executor running across **related** tasks of a feature. A task is related when it depends on the one the executor just finished or works in the same component, package or files; it is handed over with `SendMessage` and skips re-learning the codebase (about a quarter of a task's time on a measured epic). An unrelated task still gets a fresh executor that loads its own context. Hosts without `SendMessage` (Codex) always spawn fresh; agy hands the task over with `send_message`. Messaging an executor re-sends its whole transcript, which is cheap only while the prompt cache is warm (about 5 minutes). **Cost guard:** reuse only within `executorReuseMaxIdleSec` (default `240`) of the executor's last return and for at most `executorReuseMaxTasks` tasks (default `3`); never across a pause, `--resume`, `/sf:checkpoint` or a wait on you. A cold resume re-bills the full transcript uncached and can exhaust a usage window in one message. Leave this option `false` if you often step away mid-run. |
 
 ```json
 "phase": { "confirmTasks": true, "taskNotes": false, "codeReview": "off", "executorReuse": false, "executorReuseMaxIdleSec": 240, "executorReuseMaxTasks": 3 }
@@ -236,6 +237,19 @@ codex plugin add sf@spec-flow-codex
 Then, in the target project, trust the three hooks through `/hooks` and run `$sf-status`. Every `/sf:<name>` command maps to `$sf-<name>`. Project artifacts under `.spec-flow/` and `.taskmaster/` are shared byte for byte, so a feature started in Claude Code continues in Codex from the same checkpoint, and back.
 
 The release workflow runs the Node and Python suites on Node 18 and 22, builds and validates the distribution, and attaches `spec-flow-codex.tar.gz` to each GitHub release. Full guide: [docs/codex.md](codex.md).
+
+## Antigravity (agy)
+
+The agy plugin is generated from the same sources too. Build, validate and install locally:
+
+```sh
+node scripts/build-agy.cjs
+node scripts/validate-agy.cjs
+agy plugin validate dist/agy/sf --strict
+agy plugin install "$PWD/dist/agy/sf"
+```
+
+Every `/sf:<name>` command maps to the `/sf-<name>` skill, and the three agents install as agy subagents with the same names. Project artifacts are shared with Claude Code and Codex byte for byte. Install the generated `dist/agy/sf`, not the repository root: agy's automatic Claude Code conversion leaves `${CLAUDE_PLUGIN_ROOT}` empty and the hooks unable to read agy's payloads. Full guide, including how the hooks map to agy events: [docs/agy.md](agy.md).
 
 ## Engine reference
 
@@ -325,7 +339,8 @@ bin/               flow-tools.cjs, task-master
 lib/               core, trace, verify, drift, maintenance, task-core, tag/dependency/subtask managers, ai-router, two-phase
 templates/         sd-template.md, srs-template.md, lang/{en,vi}.json
 adapters/codex/    Codex adapter sources.   scripts/build-codex.cjs generates dist/codex/
-docs/              guide.md, codex.md, ai-hybrid-usage.md, agent-native-two-phase.md, cutover-runbook.md
+adapters/agy/      agy adapter sources.     scripts/build-agy.cjs generates dist/agy/sf
+docs/              guide.md, codex.md, agy.md, ai-hybrid-usage.md, agent-native-two-phase.md, cutover-runbook.md
 test/              node --test test/*.test.cjs
 ```
 
@@ -334,9 +349,10 @@ test/              node --test test/*.test.cjs
 Current release: see [releases](https://github.com/tranquocthong/spec-flow/releases). Every version is a git tag on `main` and has an entry in [CHANGELOG.md](../CHANGELOG.md), which records the bugs each release found and how they were verified.
 
 ```sh
-node --test test/*.test.cjs                                     # 961 engine tests
-cd skills/manual-test/scripts && python3 -m unittest checklist_lib.tests.test_checklist_lib   # 82 runner tests
+node --test test/*.test.cjs                                     # 1323 engine tests
+cd skills/manual-test/scripts && python3 -m unittest checklist_lib.tests.test_checklist_lib   # 114 runner tests
 node scripts/build-codex.cjs && node scripts/validate-codex.cjs # Codex distribution
+node scripts/build-agy.cjs && node scripts/validate-agy.cjs     # agy distribution
 ```
 
 spec-flow is in active dogfooding on real multi-repo projects. Fixes ship from live-use feedback, and the changelog is candid about what was wrong. Before a team-wide rollout, expect one or two tuning passes of the `sd-author` prompt on your own SRSs via `project-author.md`.

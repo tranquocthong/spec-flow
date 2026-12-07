@@ -1,0 +1,6 @@
+{
+  "name": "sf",
+  "displayName": "Spec Flow",
+  "version": "0.0.0",
+  "description": "Spec-driven development for Antigravity: approve one design, the agent builds the code, tests it against your running service and opens the PR. Shares project artifacts with the Claude Code and Codex builds."
+}

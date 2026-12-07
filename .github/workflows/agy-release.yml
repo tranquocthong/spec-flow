@@ -1,0 +1,51 @@
+name: agy plugin
+on:
+  pull_request:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # The full suite (including test/agy-adapter.test.cjs) runs in codex-release.yml.
+      - run: node --test test/agy-adapter.test.cjs
+      - run: node scripts/build-agy.cjs
+      - run: node scripts/validate-agy.cjs
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/build-agy.cjs
+      - run: node scripts/validate-agy.cjs
+      - name: Package agy plugin
+        run: tar -czf spec-flow-agy.tar.gz -C dist/agy sf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spec-flow-agy
+          path: spec-flow-agy.tar.gz
+      - name: Attach agy package to published SF release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          node -e 'const v=require("./.claude-plugin/plugin.json").version; if(process.env.RELEASE_TAG !== `v${v}`) throw new Error("Release tag differs from source version")'
+          gh release upload "$RELEASE_TAG" spec-flow-agy.tar.gz
